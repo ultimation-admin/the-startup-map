@@ -41,6 +41,9 @@ export async function uploadFileToR2(
           method: "PUT",
           headers: {
             "Content-Type": compressedFile.type,
+            ...(compressedFile.type === "application/pdf"
+              ? { "Content-Disposition": 'attachment; filename="download.pdf"' }
+              : {}),
           },
           body: compressedFile,
         });

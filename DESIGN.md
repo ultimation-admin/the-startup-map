@@ -40,17 +40,17 @@ The Threads design system is an editorial-first framework optimized for sustaine
 | `--secondary-button-background-floating` | `#4B4C4F` | Floating toolbar & popover button background |
 | `--primary-destructive-button-background` | `#D31130` | Destructive action primary state |
 | `--text-badge-critical-background` | `#E41E3F` | Critical alert badge & status highlight |
-| `--primary-button-background` | `#f85900` | Primary brand call-to-action buttons |
+| `--primary-button-background` | `#084eee` | Primary brand call-to-action buttons |
 | `--text-badge-success-background` | `#31A24C` | Success status badge background |
 | `--secondary-button-background-on-color` | `#E7EAED` / `#E9EAEB` | Secondary buttons placed over dark/colored surfaces |
-| `--primary-deemphasized-button-background` | `#FFF1E8` | De-emphasized secondary callout container |
+| `--primary-deemphasized-button-background` | `#edf2ff` | De-emphasized secondary callout container |
 | `--text-input-bar-background` | `#F0F2F5` | Form input and search bar background |
-| `--text-input-label-focus` | `#f85900` | Focused input border & active label state |
+| `--text-input-label-focus` | `#084eee` | Focused input border & active label state |
 | `--text-input-outside-label` | `#5B6368` | External field label & muted secondary text |
 | `--text-placeholder-on-glass` | `#666666` | Glassmorphic / semi-opaque input placeholder |
-| `--primary-deemphasized-button-pressed-overlay` | `#e04f00` | Active pressed state overlay for primary and de-emphasized actions |
-| `--primary-web-focus-indicator` | `#f85900` | High-contrast focus ring indicator |
-| `--primary-deemphasized-button-text` | `#f85900` | Text color for de-emphasized primary buttons |
+| `--primary-deemphasized-button-pressed-overlay` | `#063fc6` | Active pressed state overlay for primary and de-emphasized actions |
+| `--primary-web-focus-indicator` | `#084eee` | High-contrast focus ring indicator |
+| `--primary-deemphasized-button-text` | `#084eee` | Text color for de-emphasized primary buttons |
 
 ### Typography System
 
@@ -118,9 +118,9 @@ The Threads system is optimized for balanced content density:
 
 | State | Visual Representation | Pointer / Touch Behavior | Keyboard Behavior |
 |-------|-----------------------|-------------------------|-------------------|
-| **Default** | `--primary-button-background` (`#f85900`), text color `#FFFFFF` | Pointer cursor (`cursor: pointer`) | Focusable via `Tab` |
-| **Hover** | `--primary-deemphasized-button-pressed-overlay` (`#e04f00`) overlay | Smooth 0.1s scale transition (`scale(1.02)`) | N/A |
-| **Focus-Visible**| Outline ring `--primary-web-focus-indicator` (`#f85900`) 2px solid | Visible outline on keyboard nav | Active ring highlight |
+| **Default** | `--primary-button-background` (`#084eee`), text color `#FFFFFF` | Pointer cursor (`cursor: pointer`) | Focusable via `Tab` |
+| **Hover** | `--primary-deemphasized-button-pressed-overlay` (`#063fc6`) overlay | Smooth 0.1s scale transition (`scale(1.02)`) | N/A |
+| **Focus-Visible**| Outline ring `--primary-web-focus-indicator` (`#084eee`) 2px solid | Visible outline on keyboard nav | Active ring highlight |
 | **Active/Pressed** | Transformed `-1px` Y-translate, 98% scale down | Instant visual press feedback | Triggered via `Space` / `Enter` |
 | **Disabled** | Opacity `0.4`, `cursor: not-allowed` | Pointer events disabled | Skipped in tab order |
 | **Loading** | Spinner overlay, text hidden / aria-live active | Pointer events disabled | Announce "Loading..." via SR |
@@ -130,7 +130,7 @@ The Threads system is optimized for balanced content density:
 ## 5. Accessibility & ARIA Specifications
 
 1. **Color Contrast:** All text tokens against `--surface-background` (`#000000`) meet WCAG AAA contrast ratio (7:1 for body text, 4.5:1 for UI controls).
-2. **Focus Management:** Every interactive element must render `--primary-web-focus-indicator` (`#f85900`) when focused via `Tab`.
+2. **Focus Management:** Every interactive element must render `--primary-web-focus-indicator` (`#084eee`) when focused via `Tab`.
 3. **Screen Readers:**
    - Buttons must have explicit `aria-label` when containing only icons.
    - Dynamic content updates must use `aria-live="polite"`.
@@ -179,11 +179,11 @@ The Auth Overlay Modal provides a friction-free, high-converting sign-in and reg
    - **Dismiss Button**: Circular icon (`28px x 28px`, border-radius `50%`, background `var(--text-input-bar-background)`).
 
 4. **Form Controls & Token Mappings (Email First, OAuth Second)**:
-   - **Step 1 — Email Input**: `height: 40px`, border-radius `10px` (`--radius-xl`), background `var(--text-input-bar-background)` (`#F0F2F5`), focus border `var(--text-input-label-focus)` (`#f85900`), focus indicator `var(--primary-web-focus-indicator)` (`#f85900`).
-   - **Step 2 — Primary Action Button**: `height: 40px`, border-radius `999px` (`--radius-pill`), background `var(--primary-button-background)` (`#f85900`), text `#FFFFFF`, hover `var(--primary-deemphasized-button-pressed-overlay)` (`#e04f00`), active `scale(0.98)`.
+   - **Step 1 — Email Input**: `height: 40px`, border-radius `10px` (`--radius-xl`), background `var(--text-input-bar-background)` (`#F0F2F5`), focus border `var(--text-input-label-focus)` (`#084eee`), focus indicator `var(--primary-web-focus-indicator)` (`#084eee`).
+   - **Step 2 — Primary Action Button**: `height: 40px`, border-radius `999px` (`--radius-pill`), background `var(--primary-button-background)` (`#084eee`), text `#FFFFFF`, hover `var(--primary-deemphasized-button-pressed-overlay)` (`#063fc6`), active `scale(0.98)`.
    - **Step 3 — Divider**: Hairline rule `1px`, margin `12px 0` (`--space-7`), text "or" in sentence case with `color: var(--text-input-outside-label)` (`#5B6368`).
    - **Step 4 — OAuth Social Buttons**: `height: 40px`, border-radius `999px` (`--radius-pill`), background `#FFFFFF`, border `1px solid var(--secondary-button-background-on-color)` (`#E7EAED`), text `#000000`, active `scale(0.98)`. Placed strictly AFTER email.
-   - **Step 5 — Footer**: Text color `var(--text-input-outside-label)` (`#5B6368`), action link `var(--primary-button-background)` (`#f85900`). Sentence case.
+   - **Step 5 — Footer**: Text color `var(--text-input-outside-label)` (`#5B6368`), action link `var(--primary-button-background)` (`#084eee`). Sentence case.
 
 ---
 
@@ -191,7 +191,7 @@ The Auth Overlay Modal provides a friction-free, high-converting sign-in and reg
 
 - [x] Renders correctly in default dark theme state (`#000000` background).
 - [x] All 82 design tokens mapped cleanly without hardcoded hex values.
-- [x] Hover, focus-visible (`#f85900`), active, and disabled states visually verified.
+- [x] Hover, focus-visible (`#084eee`), active, and disabled states visually verified.
 - [x] Full keyboard navigation (`Tab`, `Enter`, `Space`, `Escape`) verified without a mouse.
 - [x] Responsive layout tested on 320px mobile viewport and 1440px desktop viewport.
 - [x] Centered Auth Overlay Modal verified with backdrop blur, brand badge, and segmented tab control.

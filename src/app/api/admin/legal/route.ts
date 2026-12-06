@@ -1,13 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { fetchLegalDocument, upsertLegalDocument } from "@/lib/db";
-import { isAuthorizedAdmin } from "@/lib/adminAuth";
+import { createApiHandler } from "@/lib/apiHandler";
 
-export async function GET(req: NextRequest) {
-  try {
-    if (!(await isAuthorizedAdmin(req))) {
-      return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
-    }
-
+export const GET = createApiHandler({
+  requireAdmin: true,
+  handler: async () => {
     const privacyPolicy = await fetchLegalDocument("privacy_policy");
     const termsOfService = await fetchLegalDocument("terms_of_service");
 
@@ -15,33 +12,29 @@ export async function GET(req: NextRequest) {
       privacy_policy: privacyPolicy,
       terms_of_service: termsOfService,
     });
-  } catch (error) {
-    console.error("GET /api/admin/legal error:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
-  }
-}
+  },
+});
 
-export async function POST(req: NextRequest) {
-  try {
-    if (!(await isAuthorizedAdmin(req))) {
-      return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
-    }
-
-    const body = await req.json();
-    const { doc, content } = body;
+export const POST = createApiHandler<Record<string, unknown>>({
+  requireAdmin: true,
+  rateLimiter: "USER_WRITE_LIMITER",
+  rateLimitScope: "admin-legal",
+  maxBodySize: 512 * 1024,
+  handler: async ({ body }) => {
+    const { doc, content } = body || {};
 
     if (doc !== "privacy_policy" && doc !== "terms_of_service") {
-      return NextResponse.json({ error: "Invalid doc parameter" }, { status: 400 });
+      return NextResponse.json({ success: false, error: "Invalid doc parameter" }, { status: 400 });
     }
 
-    if (typeof content !== "string") {
-      return NextResponse.json({ error: "Content must be a string" }, { status: 400 });
+    if (typeof content !== "string" || content.length > 100000) {
+      return NextResponse.json(
+        { success: false, error: "Content must be a string of 100,000 characters or fewer." },
+        { status: 400 }
+      );
     }
 
     await upsertLegalDocument(doc, content);
     return NextResponse.json({ success: true, doc });
-  } catch (error) {
-    console.error("POST /api/admin/legal error:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
-  }
-}
+  },
+});

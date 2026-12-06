@@ -1,12 +1,38 @@
 "use client";
 
-import React, { useState } from "react";
-import { Listing } from "@/lib/db";
-import { TermsAgreementCheckbox } from "./TermsAgreementCheckbox";
+import React, { useEffect, useReducer, useRef, useState } from "react";
+import { ArrowLeft, MapPin, Upload, X } from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import type { Listing } from "@/lib/db";
+import { operationReducer } from "@/lib/stateMachines/asyncResource";
 import { uploadFileToR2 } from "@/lib/uploadClient";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { TermsAgreementCheckbox } from "./TermsAgreementCheckbox";
 
 interface AddListingFormProps {
-  userId: string;
   onCancel: () => void;
   onSuccess: (newListing: Listing) => void;
   pickedCoords: [number, number] | null;
@@ -59,44 +85,57 @@ const ROLES_LIST = [
 ];
 
 export function AddListingForm({
-  userId,
   onCancel,
   onSuccess,
   pickedCoords,
   setPickedCoords,
 }: AddListingFormProps) {
-  // Tab state: "startup" | "person"
   const [tab, setTab] = useState<"startup" | "person">("startup");
 
-  // Shared / Common Fields
   const [name, setName] = useState("");
   const [city, setCity] = useState("Bengaluru");
   const [phone, setPhone] = useState("");
-  const [logoUrl, setLogoUrl] = useState("");
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [tweetUrl, setTweetUrl] = useState("");
   const [website, setWebsite] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [tweetUrl, setTweetUrl] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [fileName, setFileName] = useState("");
 
-  // Startup specific fields
+  const [submitOperation, dispatchSubmitOperation] = useReducer(
+    operationReducer,
+    { status: "idle" }
+  );
+  const loading = submitOperation.status === "pending";
+  const [error, setError] = useState<string | null>(null);
+
   const [description, setDescription] = useState("");
   const [stage, setStage] = useState("Seed");
   const [sector, setSector] = useState("AI");
-
-  // People specific fields
   const [role, setRole] = useState("Founder");
 
-  // Local File Selection Handler (Zero network calls while editing/changing)
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewUrlRef = useRef<string | null>(null);
+
+  useEffect(
+    () => () => {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    },
+    []
+  );
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    if (!file.type.startsWith("image/")) {
+      e.currentTarget.value = "";
+      setError("Choose an image file for your logo or profile picture.");
+      return;
+    }
+
     if (file.size > 5 * 1024 * 1024) {
+      e.currentTarget.value = "";
       setError("Image must be 5MB or smaller. Please choose a smaller file.");
       return;
     }
@@ -105,54 +144,68 @@ export function AddListingForm({
     setSelectedFile(file);
     setError(null);
 
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
     const previewUrl = URL.createObjectURL(file);
+    previewUrlRef.current = previewUrl;
     setLogoUrl(previewUrl);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
 
     if (!agreedToTerms) {
-      return setError("You must agree to the Terms of Service and Privacy Policy before submitting.");
+      return setError(
+        "You must agree to the Terms of Service and Privacy Policy before submitting."
+      );
     }
 
     if (!pickedCoords) {
-      return setError("Please click anywhere on the map panel on the right to set your exact location pin!");
+      return setError("Please select a location pin on the map.");
     }
 
-    // Strict validation enforcing required fields
     if (tab === "startup") {
       if (!name.trim()) return setError("Company name is required.");
       if (!logoUrl) return setError("Upload a logo (5MB max) is required.");
       if (!website.trim()) return setError("Website URL is required.");
-      if (!description.trim()) return setError("Short description is required.");
+      if (!description.trim()) {
+        return setError("Short description is required.");
+      }
       if (!stage) return setError("Funding stage is required.");
       if (!sector) return setError("Sector is required.");
     } else {
       if (!name.trim()) return setError("Full name is required.");
-      if (!logoUrl) return setError("Upload a profile picture (5MB max) is required.");
+      if (!logoUrl) {
+        return setError("Upload a profile picture (5MB max) is required.");
+      }
       if (!role) return setError("Role is required.");
-      if (!website.trim()) return setError("Portfolio / Website link is required.");
-      if (!description.trim()) return setError("Short description is required.");
+      if (!website.trim()) {
+        return setError("Portfolio / Website link is required.");
+      }
+      if (!description.trim()) {
+        return setError("Short description is required.");
+      }
     }
 
-    setLoading(true);
+    dispatchSubmitOperation({ type: "start" });
     let finalR2LogoUrl = logoUrl.startsWith("blob:") ? "" : logoUrl;
 
     if (selectedFile) {
-      setIsUploading(true);
       try {
         const uploadResult = await uploadFileToR2(selectedFile, "logos");
-        if (!uploadResult.url) throw new Error("Image upload did not return a usable URL.");
+        if (!uploadResult.url) {
+          throw new Error("Image upload did not return a usable URL.");
+        }
         finalR2LogoUrl = uploadResult.url;
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Image upload failed. Please try again.");
-        setLoading(false);
-        setIsUploading(false);
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Image upload failed. Please try again.";
+        setError(message);
+        dispatchSubmitOperation({ type: "failure", message });
         return;
-      } finally {
-        setIsUploading(false);
       }
     }
 
@@ -182,379 +235,349 @@ export function AddListingForm({
       }
 
       const data = await res.json();
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+      dispatchSubmitOperation({ type: "success" });
+      toast.success("Listing published to the map");
       onSuccess(data.listing);
-    } catch (err: any) {
-      setError(err.message || "Failed to publish listing. Please check inputs.");
-    } finally {
-      setLoading(false);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Failed to publish listing. Please check inputs.";
+      setError(message);
+      dispatchSubmitOperation({ type: "failure", message });
     }
   };
 
+  const slugPreview = (
+    name.trim() || (tab === "startup" ? "StartupName" : "YourName")
+  )
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+
   return (
-    <div className="inline-panel-container compact-create-profile-container">
-      {/* HEADER ROW */}
-      <div className="create-profile-header">
-        <button type="button" className="back-btn compact-back-btn" onClick={onCancel}>
-          ← Back
-        </button>
-        <div className="create-profile-title-wrap">
-          <h2 className="panel-title compact-title">Put yourself on the map</h2>
-          <span className="profile-handle-badge">
-            {tab === "startup"
-              ? `s/${(name.trim() || "StartupName").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")}`
-              : `p/${(name.trim() || "YourName").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")}`}
-          </span>
-        </div>
-      </div>
+    <Card className="compact-create-profile-container m-3 gap-4 py-4">
+      <CardHeader className="flex flex-row items-center justify-between gap-2 px-4 pb-0">
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
+          <ArrowLeft data-icon="inline-start" />
+          Back
+        </Button>
+        <Badge variant="secondary" className="font-mono text-xs">
+          {tab === "startup" ? `s/${slugPreview}` : `p/${slugPreview}`}
+        </Badge>
+      </CardHeader>
 
-      {/* CONTROLS ROW: TYPE SELECTOR + MAP PIN STATUS */}
-      <div className="create-profile-top-controls">
-        <div className="tab-segmented-selector compact-tabs">
-          <button
-            type="button"
-            className={`tab-btn ${tab === "startup" ? "active" : ""}`}
-            onClick={() => {
-              setTab("startup");
-              setError(null);
+      <CardContent className="flex flex-col gap-4 px-4">
+        <CardTitle className="text-lg">Put yourself on the map</CardTitle>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={tab}
+            onValueChange={(value) => {
+              if (value === "startup" || value === "person") {
+                setTab(value);
+                setError(null);
+              }
             }}
+            aria-label="Listing type"
           >
-            Startup
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${tab === "person" ? "active" : ""}`}
-            onClick={() => {
-              setTab("person");
-              setError(null);
-            }}
+            <ToggleGroupItem value="startup">Startup</ToggleGroupItem>
+            <ToggleGroupItem value="person">People</ToggleGroupItem>
+          </ToggleGroup>
+
+          <div
+            className={cn(
+              "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs",
+              pickedCoords
+                ? "border-primary/40 bg-primary/5"
+                : "border-border bg-muted/40"
+            )}
           >
-            People
-          </button>
-        </div>
-
-        <div className={`location-picker-box compact-location-box ${pickedCoords ? "pinned" : ""}`}>
-          <div className="location-info">
-            <div className="location-text">
-              <b>Map Location Pin *</b>
-              <p>
-                {pickedCoords
-                  ? `[Lat: ${pickedCoords[1].toFixed(3)}, Lng: ${pickedCoords[0].toFixed(3)}]`
-                  : "Click map to pin"}
-              </p>
-            </div>
-          </div>
-          {pickedCoords && (
-            <button
-              type="button"
-              className="clear-pin-btn"
-              onClick={() => setPickedCoords(null)}
-            >
-              Reset
-            </button>
-          )}
-        </div>
-      </div>
-
-      <form onSubmit={handleSubmit} className="inline-form compact-form grid-form-layout">
-        {error && (
-          <div className="form-error-alert grid-col-full" role="alert">
-            {error}
-          </div>
-        )}
-
-        {tab === "startup" ? (
-          /* ================= 2-COLUMN STRUCTURED STARTUP FORM ================= */
-          <>
-            <div className="form-group">
-              <label htmlFor="company-name">Company Name *</label>
-              <input
-                id="company-name"
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Acme AI"
-                required
-                disabled={loading}
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="phone-number">Phone Number (optional)</label>
-              <small className="label-subtext">This number will be public on your profile.</small>
-              <input
-                id="phone-number"
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+91 98765 43210"
-                disabled={loading}
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="startup-city">City *</label>
-              <select
-                id="startup-city"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                disabled={loading}
-                required
-              >
-                {CITIES_LIST.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="startup-stage">Stage *</label>
-              <select
-                id="startup-stage"
-                value={stage}
-                onChange={(e) => setStage(e.target.value)}
-                disabled={loading}
-                required
-              >
-                {STAGES_LIST.map((s) => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="startup-sector">Sector *</label>
-              <select
-                id="startup-sector"
-                value={sector}
-                onChange={(e) => setSector(e.target.value)}
-                disabled={loading}
-                required
-              >
-                {SECTORS_LIST.map((sec) => (
-                  <option key={sec} value={sec}>{sec}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="website-url">Website URL *</label>
-              <input
-                id="website-url"
-                type="url"
-                value={website}
-                onChange={(e) => setWebsite(e.target.value)}
-                placeholder="https://yourcompany.com"
-                required
-                disabled={loading}
-              />
-            </div>
-
-            <div className="form-group grid-col-full">
-              <label htmlFor="upload-logo-input" className="label-with-subtext">
-                <span>Upload Logo *</span>
-                <span className="label-subtext">(5MB max; square image recommended)</span>
-              </label>
-              <div className="custom-file-picker-row">
-                <label htmlFor="upload-logo-input" className="choose-file-btn">
-                  <span>{logoUrl ? "Change Logo" : "Choose File"}</span>
-                </label>
-                <input
-                  id="upload-logo-input"
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFileUpload}
-                  disabled={loading}
-                  required={!logoUrl}
-                  className="hidden-file-input"
-                />
-                {logoUrl ? (
-                  <div className="inline-uploaded-logo">
-                    <img src={logoUrl} alt="Logo Preview" />
-                    <span>Uploaded</span>
-                  </div>
-                ) : (
-                  <span className="file-name-display">{fileName || "No file selected"}</span>
-                )}
-              </div>
-            </div>
-
-            <div className="form-group grid-col-full">
-              <label htmlFor="tweet-link" className="label-with-subtext">
-                <span>X / Twitter Handle or Link</span>
-                <span className="label-subtext">(Optional)</span>
-              </label>
-              <input
-                id="tweet-link"
-                type="url"
-                value={tweetUrl}
-                onChange={(e) => setTweetUrl(e.target.value)}
-                placeholder="https://x.com/username (Optional)"
-                disabled={loading}
-              />
-            </div>
-
-            <div className="form-group grid-col-full">
-              <label htmlFor="short-desc">Short Description *</label>
-              <textarea
-                id="short-desc"
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Explain what you build in 1-2 concise sentences."
-                required
-                disabled={loading}
-              />
-            </div>
-          </>
-        ) : (
-          /* ================= 2-COLUMN STRUCTURED PEOPLE FORM ================= */
-          <>
-            <div className="form-group">
-              <label htmlFor="full-name">Full Name *</label>
-              <input
-                id="full-name"
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Rahul Sharma"
-                required
-                disabled={loading}
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="people-phone">Phone Number (optional)</label>
-              <small className="label-subtext">This number will be public on your profile.</small>
-              <input
-                id="people-phone"
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+91 98765 43210"
-                disabled={loading}
-              />
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="people-city">City *</label>
-              <select
-                id="people-city"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                disabled={loading}
-                required
-              >
-                {CITIES_LIST.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="people-role">Role *</label>
-              <select
-                id="people-role"
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                disabled={loading}
-                required
-              >
-                {ROLES_LIST.map((r) => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group grid-col-full">
-              <label htmlFor="portfolio-link">Portfolio / Website Link *</label>
-              <input
-                id="portfolio-link"
-                type="url"
-                value={website}
-                onChange={(e) => setWebsite(e.target.value)}
-                placeholder="https://yourportfolio.com or LinkedIn"
-                required
-                disabled={loading}
-              />
-            </div>
-
-            <div className="form-group grid-col-full">
-              <label htmlFor="tweet-link-people" className="label-with-subtext">
-                <span>X / Twitter Handle or Link</span>
-                <span className="label-subtext">(Optional)</span>
-              </label>
-              <input
-                id="tweet-link-people"
-                type="url"
-                value={tweetUrl}
-                onChange={(e) => setTweetUrl(e.target.value)}
-                placeholder="https://x.com/username (Optional)"
-                disabled={loading}
-              />
-            </div>
-
-            <div className="form-group grid-col-full">
-              <label htmlFor="profile-pic-input" className="label-with-subtext">
-                <span>Upload Profile Picture *</span>
-                <span className="label-subtext">(5MB max; square image recommended)</span>
-              </label>
-              <div className="custom-file-picker-row">
-                <label htmlFor="profile-pic-input" className="choose-file-btn">
-                  <span>{logoUrl ? "Change Photo" : "Choose File"}</span>
-                </label>
-                <input
-                  id="profile-pic-input"
-                  type="file"
-                  accept="image/*"
-                  onChange={handleFileUpload}
-                  disabled={loading}
-                  required={!logoUrl}
-                  className="hidden-file-input"
-                />
-                {logoUrl ? (
-                  <div className="inline-uploaded-logo">
-                    <img src={logoUrl} alt="Profile Preview" />
-                    <span>Uploaded</span>
-                  </div>
-                ) : (
-                  <span className="file-name-display">{fileName || "No file selected"}</span>
-                )}
-              </div>
-            </div>
-
-            <div className="form-group grid-col-full">
-              <label htmlFor="people-desc">Short Description *</label>
-              <textarea
-                id="people-desc"
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Introduce yourself and your work in 1-2 concise sentences."
-                required
-                disabled={loading}
-              />
-            </div>
-          </>
-        )}
-
-        <div className="grid-col-full" style={{ marginTop: "6px", marginBottom: "14px" }}>
-          <TermsAgreementCheckbox checked={agreedToTerms} onChange={setAgreedToTerms} />
-        </div>
-
-        <button type="submit" className="submit-form-btn grid-col-full" disabled={loading || !agreedToTerms}>
-          {loading ? (
-            <span className="submit-btn-spinner-wrap">
-              <svg className="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <circle cx="12" cy="12" r="10" strokeOpacity="0.25" />
-                <path d="M12 2a10 10 0 0 1 10 10" />
-              </svg>
-              Creating Profile...
+            <MapPin className="text-primary size-3.5 shrink-0" />
+            <span className="font-medium">
+              {pickedCoords
+                ? `${pickedCoords[1].toFixed(3)}, ${pickedCoords[0].toFixed(3)}`
+                : "Click map to pin"}
             </span>
-          ) : (
-            "Create Profile & Join Map"
-          )}
-        </button>
-      </form>
-    </div>
+            {pickedCoords ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => setPickedCoords(null)}
+                aria-label="Reset map pin"
+              >
+                <X />
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <FieldGroup className="gap-3.5">
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor="listing-name">
+                  {tab === "startup" ? "Company Name *" : "Full Name *"}
+                </FieldLabel>
+                <Input
+                  id="listing-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={
+                    tab === "startup" ? "e.g. Acme AI" : "e.g. Rahul Sharma"
+                  }
+                  required
+                  disabled={loading}
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel htmlFor="listing-phone">
+                  Phone Number (optional)
+                </FieldLabel>
+                <Input
+                  id="listing-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                  disabled={loading}
+                />
+                <FieldDescription>Public on your profile.</FieldDescription>
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor="listing-city">City *</FieldLabel>
+                <Select
+                  value={city}
+                  onValueChange={setCity}
+                  disabled={loading}
+                >
+                  <SelectTrigger id="listing-city" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {CITIES_LIST.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {c}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              {tab === "startup" ? (
+                <Field>
+                  <FieldLabel htmlFor="listing-stage">Stage *</FieldLabel>
+                  <Select
+                    value={stage}
+                    onValueChange={setStage}
+                    disabled={loading}
+                  >
+                    <SelectTrigger id="listing-stage" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {STAGES_LIST.map((s) => (
+                          <SelectItem key={s} value={s}>
+                            {s}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              ) : (
+                <Field>
+                  <FieldLabel htmlFor="listing-role">Role *</FieldLabel>
+                  <Select
+                    value={role}
+                    onValueChange={setRole}
+                    disabled={loading}
+                  >
+                    <SelectTrigger id="listing-role" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {ROLES_LIST.map((r) => (
+                          <SelectItem key={r} value={r}>
+                            {r}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+            </div>
+
+            {tab === "startup" ? (
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="listing-sector">Sector *</FieldLabel>
+                  <Select
+                    value={sector}
+                    onValueChange={setSector}
+                    disabled={loading}
+                  >
+                    <SelectTrigger id="listing-sector" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {SECTORS_LIST.map((sec) => (
+                          <SelectItem key={sec} value={sec}>
+                            {sec}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="listing-website">Website URL *</FieldLabel>
+                  <Input
+                    id="listing-website"
+                    type="url"
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                    placeholder="https://yourcompany.com"
+                    required
+                    disabled={loading}
+                  />
+                </Field>
+              </div>
+            ) : (
+              <Field>
+                <FieldLabel htmlFor="listing-website">
+                  Portfolio / Website Link *
+                </FieldLabel>
+                <Input
+                  id="listing-website"
+                  type="url"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                  placeholder="https://yourportfolio.com or LinkedIn"
+                  required
+                  disabled={loading}
+                />
+              </Field>
+            )}
+
+            <Field>
+              <FieldLabel htmlFor="listing-tweet">
+                X / Twitter Handle or Link{" "}
+                <span className="text-muted-foreground font-normal">
+                  (Optional)
+                </span>
+              </FieldLabel>
+              <Input
+                id="listing-tweet"
+                type="url"
+                value={tweetUrl}
+                onChange={(e) => setTweetUrl(e.target.value)}
+                placeholder="https://x.com/username"
+                disabled={loading}
+              />
+            </Field>
+
+            <Field>
+              <FieldLabel htmlFor="listing-logo-upload">
+                {tab === "startup"
+                  ? "Upload Logo *"
+                  : "Upload Profile Picture *"}
+              </FieldLabel>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={loading}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload data-icon="inline-start" />
+                  {logoUrl
+                    ? tab === "startup"
+                      ? "Change Logo"
+                      : "Change Photo"
+                    : "Choose File"}
+                </Button>
+                <input
+                  id="listing-logo-upload"
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFileUpload}
+                  ref={fileInputRef}
+                  disabled={loading}
+                  className="hidden"
+                />
+                {logoUrl ? (
+                  <div className="flex items-center gap-2">
+                    <Avatar className="size-8 rounded-md">
+                      <AvatarImage src={logoUrl} alt="Upload preview" />
+                      <AvatarFallback className="rounded-md">IMG</AvatarFallback>
+                    </Avatar>
+                    <Badge variant="secondary">Uploaded</Badge>
+                  </div>
+                ) : (
+                  <span className="text-muted-foreground text-xs">
+                    {fileName || "No file selected (5MB max)"}
+                  </span>
+                )}
+              </div>
+            </Field>
+
+            <Field>
+              <FieldLabel htmlFor="listing-desc">
+                Short Description *
+              </FieldLabel>
+              <Textarea
+                id="listing-desc"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder={
+                  tab === "startup"
+                    ? "Explain what you build in 1-2 concise sentences."
+                    : "Introduce yourself and your work in 1-2 concise sentences."
+                }
+                required
+                disabled={loading}
+              />
+            </Field>
+          </FieldGroup>
+
+          <TermsAgreementCheckbox
+            checked={agreedToTerms}
+            onChange={setAgreedToTerms}
+          />
+
+          <Button type="submit" disabled={loading || !agreedToTerms}>
+            {loading ? <Spinner data-icon="inline-start" /> : null}
+            {loading ? "Creating Profile..." : "Create Profile & Join Map"}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

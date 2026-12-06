@@ -307,6 +307,25 @@ const Map = forwardRef<MapRef, MapProps>(function Map(
   useEffect(() => {
     if (!containerRef.current) return;
 
+    // Only warm map tile and worker connections when this map feature is used.
+    // Keeping these as global document hints made every feed/profile visit pay
+    // the connection setup cost despite never loading the map.
+    for (const href of [
+      "https://basemaps.cartocdn.com",
+      "https://a.basemaps.cartocdn.com",
+      "https://b.basemaps.cartocdn.com",
+      "https://c.basemaps.cartocdn.com",
+      "https://d.basemaps.cartocdn.com",
+      "https://unpkg.com",
+    ]) {
+      if (document.querySelector(`link[rel="preconnect"][href="${href}"]`)) continue;
+      const link = document.createElement("link");
+      link.rel = "preconnect";
+      link.href = href;
+      link.crossOrigin = "anonymous";
+      document.head.appendChild(link);
+    }
+
     const initialStyle =
       resolvedTheme === "dark" ? mapStyles.dark : mapStyles.light;
     currentStyleRef.current = initialStyle;
@@ -673,7 +692,7 @@ function MarkerContent({ children, className }: MarkerContentProps) {
 
 function DefaultMarkerIcon() {
   return (
-    <div className="relative h-4 w-4 rounded-full border-2 border-white bg-blue-500 shadow-lg" />
+    <div className="relative h-4 w-4 rounded-full border-2 border-white bg-[#084eee] shadow-sm" />
   );
 }
 

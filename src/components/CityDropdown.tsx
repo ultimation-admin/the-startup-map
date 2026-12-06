@@ -1,6 +1,18 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React from "react";
+import { ChevronDown, RotateCcw } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { IndiaFlagIcon } from "./Icons";
 
 export const CITIES = [
@@ -23,17 +35,20 @@ export const CITY_COORDS: Record<string, [number, number]> = {
   Chennai: [80.27, 13.08],
 };
 
-export const CITY_BOUNDS: Record<string, [[number, number], [number, number]]> = {
+export const CITY_BOUNDS: Record<
+  string,
+  [[number, number], [number, number]]
+> = {
   Bengaluru: [
     [77.46, 12.83],
     [77.74, 13.14],
   ],
   "Delhi NCR": [
-    [76.84, 28.40],
+    [76.84, 28.4],
     [77.34, 28.88],
   ],
   Delhi: [
-    [76.84, 28.40],
+    [76.84, 28.4],
     [77.34, 28.88],
   ],
   Mumbai: [
@@ -42,7 +57,7 @@ export const CITY_BOUNDS: Record<string, [[number, number], [number, number]]> =
   ],
   Hyderabad: [
     [78.32, 17.28],
-    [78.60, 17.54],
+    [78.6, 17.54],
   ],
   Pune: [
     [73.74, 18.42],
@@ -50,7 +65,7 @@ export const CITY_BOUNDS: Record<string, [[number, number], [number, number]]> =
   ],
   Chennai: [
     [80.12, 12.92],
-    [80.32, 13.20],
+    [80.32, 13.2],
   ],
 };
 
@@ -63,139 +78,49 @@ export function CityDropdownSelector({
   selectedCity,
   onSelectCity,
 }: CityDropdownProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && isOpen) {
-        setIsOpen(false);
-      }
-    }
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (isOpen) {
-      containerRef.current?.querySelector<HTMLButtonElement>('[role="option"]')?.focus();
-    }
-  }, [isOpen]);
-
   const isFiltered = selectedCity !== "All Cities";
 
   return (
-    <div className="custom-dropdown-container" ref={containerRef}>
-      <button
-        type="button"
-        className={`city-pill-btn ${isFiltered ? "active" : ""} ${isOpen ? "open" : ""}`}
-        onClick={() => setIsOpen((prev) => !prev)}
-        aria-expanded={isOpen}
-        aria-haspopup="listbox"
-        aria-label="Select City Filter"
-        title="Select City"
-      >
-        <IndiaFlagIcon />
-        <span className="city-pill-label">{selectedCity}</span>
-        <span className="chevron-trigger-span">
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={`chevron-icon ${isOpen ? "rotate" : ""}`}
-          >
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </span>
-      </button>
-
-      {isOpen && (
-        <div
-          className="dropdown-menu-popover city-popover"
-          role="listbox"
-          aria-label="City Options"
-          onKeyDown={(event) => {
-            const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'));
-            if (!items.length) return;
-            const index = items.indexOf(document.activeElement as HTMLButtonElement);
-            let next = index;
-            if (event.key === "ArrowDown") next = (index + 1 + items.length) % items.length;
-            else if (event.key === "ArrowUp") next = (index - 1 + items.length) % items.length;
-            else if (event.key === "Home") next = 0;
-            else if (event.key === "End") next = items.length - 1;
-            else return;
-            event.preventDefault();
-            items[next].focus();
-          }}
-        >
-          {isFiltered && (
-            <div className="menu-header-bar">
-              <button
-                type="button"
-                className="menu-reset-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectCity("All Cities");
-                  setIsOpen(false);
-                }}
-              >
-                Reset city
-              </button>
-            </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant={isFiltered ? "secondary" : "outline"}
+          size="sm"
+          className={cn(
+            "rounded-full",
+            isFiltered && "border-primary/40 bg-primary/10 text-primary"
           )}
-          <div className="menu-items-list">
-            {CITIES.map((city) => {
-              const isSelected = selectedCity === city;
-              return (
-                <button
-                  key={city}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  className={`menu-item ${isSelected ? "active" : ""}`}
-                  onClick={() => {
-                    onSelectCity(city);
-                    setIsOpen(false);
-                  }}
-                >
-                  <span>{city}</span>
-                  {isSelected && (
-                    <span className="check-mark-icon-wrap">
-                      <svg
-                        width="12"
-                        height="12"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
+          aria-label="Select City Filter"
+          title="Select City"
+        >
+          <IndiaFlagIcon />
+          <span>{selectedCity}</span>
+          <ChevronDown data-icon="inline-end" />
+        </Button>
+      </DropdownMenuTrigger>
+
+      <DropdownMenuContent align="start" className="w-48">
+        {isFiltered ? (
+          <>
+            <DropdownMenuItem onSelect={() => onSelectCity("All Cities")}>
+              <RotateCcw />
+              <span>Reset city</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
+        <DropdownMenuRadioGroup
+          value={selectedCity}
+          onValueChange={onSelectCity}
+        >
+          {CITIES.map((city) => (
+            <DropdownMenuRadioItem key={city} value={city}>
+              {city}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

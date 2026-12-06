@@ -3,7 +3,20 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { DEFAULT_TERMS_OF_SERVICE } from "@/lib/legalContent";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export default function TermsOfServicePage() {
   const router = useRouter();
@@ -23,33 +36,23 @@ export default function TermsOfServicePage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#F2F2F7] text-[#000000] font-sans antialiased selection:bg-[#000000]/20">
-      {/* Header Bar */}
-      <header className="sticky top-0 z-40 bg-white/85 backdrop-blur-xl border-b border-[#E3E3E3] px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Link href="/" className="flex items-center gap-1.5 no-underline">
-            <span className="font-black text-xl tracking-tight text-black">THE</span>
-            <span className="bg-[#000000] text-white font-black text-xs tracking-wider px-2 py-1 rounded-md uppercase">
-              STARTUP
-            </span>
-            <span className="font-black text-xl tracking-tight text-black">MAP</span>
+    <div className="bg-muted/30 min-h-screen antialiased">
+      <header className="bg-background/90 border-border sticky top-0 z-40 flex items-center justify-between border-b px-6 py-4 backdrop-blur">
+        <div className="flex items-center gap-3">
+          <Link href="/" title="The Startup Map">
+            <img src="/logo.svg" alt="The Startup Map" className="h-7 w-auto" />
           </Link>
-          <span className="text-[9.5px] font-extrabold text-[#757575] bg-[#E3E3E3] px-2 py-0.5 rounded-full border border-[#E3E3E3] uppercase tracking-widest">
-            BETA
-          </span>
+          <Badge variant="secondary">BETA</Badge>
         </div>
-
-        <span className="text-[11px] font-black text-[#000000] uppercase tracking-widest bg-[#E3E3E3] px-3.5 py-1.5 rounded-full border border-[#E3E3E3] shadow-none">
-          LEGAL
-        </span>
+        <Badge variant="outline">LEGAL</Badge>
       </header>
 
-      {/* Main Document Body */}
-      <main className="max-w-4xl mx-auto px-6 py-8">
-        {/* Back Button on top of page above card */}
-        <div className="mb-6">
-          <button
+      <main className="mx-auto flex max-w-4xl flex-col gap-6 px-6 py-8">
+        <div>
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={() => {
               if (typeof window !== "undefined" && window.history.length > 1) {
                 router.back();
@@ -57,49 +60,52 @@ export default function TermsOfServicePage() {
                 router.push("/");
               }
             }}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#757575] hover:underline bg-white border border-[#E3E3E3] shadow-none px-4 py-2 rounded-full transition-all cursor-pointer"
           >
-            ← Back
-          </button>
+            <ArrowLeft data-icon="inline-start" />
+            Back
+          </Button>
         </div>
 
-        <div className="bg-white rounded-3xl p-8 sm:p-12 shadow-xl border border-[#E3E3E3]">
-          <div className="border-b border-slate-100 pb-6 mb-8 flex flex-row items-center justify-between gap-4">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-4 border-b">
             <div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-[#000000] tracking-tight">
+              <CardTitle className="text-2xl sm:text-3xl">
                 Terms of Service
-              </h1>
-              <p className="text-xs font-semibold text-[#757575] mt-1">
+              </CardTitle>
+              <CardDescription className="mt-1">
                 The Startup Map Platform
-              </p>
+              </CardDescription>
             </div>
-            <span className="text-[11px] font-black text-[#000000] uppercase tracking-widest bg-[#E3E3E3] px-3 py-1 rounded-full border border-[#E3E3E3]">
-              LEGAL
-            </span>
-          </div>
+            <Badge variant="outline">LEGAL</Badge>
+          </CardHeader>
 
-          {loading ? (
-            <div className="space-y-4 animate-pulse py-8">
-              <div className="h-4 bg-slate-100 rounded-md w-3/4" />
-              <div className="h-4 bg-slate-100 rounded-md w-full" />
-              <div className="h-4 bg-slate-100 rounded-md w-5/6" />
-              <div className="h-4 bg-slate-100 rounded-md w-2/3" />
-            </div>
-          ) : (
-            <article className="prose prose-slate max-w-none text-sm leading-relaxed text-[#334155] whitespace-pre-wrap font-sans">
-              {content}
-            </article>
-          )}
+          <CardContent className="pt-6">
+            {loading ? (
+              <div className="flex flex-col gap-3 py-4">
+                <Skeleton className="h-4 w-3/4" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-5/6" />
+                <Skeleton className="h-4 w-2/3" />
+              </div>
+            ) : (
+              <article className="text-foreground/90 font-sans text-sm leading-relaxed whitespace-pre-wrap">
+                {content}
+              </article>
+            )}
+          </CardContent>
 
-          <div className="border-t border-slate-100 mt-12 pt-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#757575]">
-            <p className="m-0">© {new Date().getFullYear()} The Startup Map. All rights reserved.</p>
-            <div className="flex gap-4">
-              <Link href="/privacy-policy" className="text-[#757575] font-bold hover:underline">
-                Privacy Policy →
+          <Separator />
+
+          <CardFooter className="text-muted-foreground flex flex-wrap items-center justify-between gap-4 pt-6 text-xs">
+            <p>© {new Date().getFullYear()} The Startup Map. All rights reserved.</p>
+            <Button variant="link" size="sm" asChild>
+              <Link href="/privacy-policy">
+                Privacy Policy
+                <ArrowRight data-icon="inline-end" />
               </Link>
-            </div>
-          </div>
-        </div>
+            </Button>
+          </CardFooter>
+        </Card>
       </main>
     </div>
   );

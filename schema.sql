@@ -11,7 +11,9 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS profiles (
   id            TEXT PRIMARY KEY,
   email         TEXT NOT NULL UNIQUE,
-  username      TEXT UNIQUE,
+  username      TEXT UNIQUE COLLATE NOCASE,
+  profile_type  TEXT CHECK (profile_type IN ('person', 'startup')),
+  profile_setup_completed_at TEXT,
   full_name     TEXT NOT NULL DEFAULT '',
   avatar_url    TEXT,
   phone_number  TEXT,
@@ -28,6 +30,26 @@ CREATE TABLE IF NOT EXISTS profiles (
 
 CREATE INDEX IF NOT EXISTS idx_profiles_email ON profiles(email);
 CREATE INDEX IF NOT EXISTS idx_profiles_created_id ON profiles(created_at DESC, id DESC);
+
+-- 2. COMMUNITIES (discussion spaces)
+CREATE TABLE IF NOT EXISTS communities (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  members_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+INSERT OR IGNORE INTO communities (id, name, slug, description) VALUES
+  ('startups', 'startups', 'startups', 'General startup ecosystem discussions'),
+  ('genai', 'genai', 'genai', 'Building and scaling AI products'),
+  ('saas', 'saas', 'saas', 'SaaS metrics, pricing, and go-to-market'),
+  ('founders', 'founders', 'founders', 'Peer support for founders'),
+  ('vc-deals', 'vc-deals', 'vc-deals', 'Pitch decks, term sheets, and angel investing'),
+  ('engineering', 'engineering', 'engineering', 'Product engineering and system design'),
+  ('d2c', 'd2c', 'd2c', 'Supply chain, branding, and D2C growth'),
+  ('hiring', 'hiring', 'hiring', 'Early-stage startup hiring and roles');
 
 -- 2. LISTINGS (startups, VCs, people - map pins)
 CREATE TABLE IF NOT EXISTS listings (
@@ -223,18 +245,8 @@ CREATE TABLE IF NOT EXISTS community_memberships (
 
 CREATE INDEX IF NOT EXISTS idx_memberships_user ON community_memberships(user_id);
 
--- 10. PROFILE ARTICLES (shareable long-form profile content)
-CREATE TABLE IF NOT EXISTS profile_articles (
-  id TEXT PRIMARY KEY,
-  slug TEXT NOT NULL UNIQUE,
-  profile_id TEXT NOT NULL,
-  owner_id TEXT NOT NULL,
-  title TEXT NOT NULL,
-  blocks TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  FOREIGN KEY (profile_id) REFERENCES listings(id) ON DELETE CASCADE
+CREATE TABLE IF NOT EXISTS site_settings (
+  key TEXT PRIMARY KEY,
+  content TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-
-CREATE INDEX IF NOT EXISTS idx_profile_articles_profile
-  ON profile_articles(profile_id, updated_at DESC);

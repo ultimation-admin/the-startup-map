@@ -1,13 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { updateListingReviewState, createModerationLog } from "@/lib/db";
-import { d1Query } from "@/lib/d1";
+import { auth, currentUser } from "@clerk/nextjs/server";
+import { upsertUserProfile } from "@/lib/db";
+import { d1Batch, d1Query, d1QueryFirst } from "@/lib/d1";
 import { isAuthorizedAdmin } from "@/lib/adminAuth";
+import { rateLimitRequest } from "@/lib/requestRateLimit";
+import { readJsonBody } from "@/lib/requestBody";
 
 export async function GET(req: NextRequest) {
   try {
     if (!(await isAuthorizedAdmin(req))) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
+    const { userId } = await auth();
+    const readLimited = await rateLimitRequest(req, "PUBLIC_READ_LIMITER", "admin-listings", userId || undefined);
+    if (readLimited) return readLimited;
 
     const params = req.nextUrl.searchParams;
     const status = params.get("status") || "all";
@@ -18,7 +24,7 @@ export async function GET(req: NextRequest) {
     const cursorId = separator > 0 ? cursor!.slice(separator + 1).slice(0, 100) : "";
     const conditions: string[] = [];
     const queryParams: unknown[] = [];
-    if (["draft", "pending", "verified", "approved", "rejected"].includes(status)) {
+    if (["draft", "pending", "verified", "rejected"].includes(status)) {
       conditions.push("review_state = ?");
       queryParams.push(status);
     }
@@ -41,7 +47,7 @@ export async function GET(req: NextRequest) {
       cursorDate || query
         ? Promise.resolve([])
         : d1Query<Record<string, number>>(
-            "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN review_state = 'pending' THEN 1 ELSE 0 END), 0) AS pending, COALESCE(SUM(CASE WHEN review_state IN ('verified', 'approved') THEN 1 ELSE 0 END), 0) AS verified, COALESCE(SUM(CASE WHEN review_state = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected FROM listings"
+            "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN review_state = 'pending' THEN 1 ELSE 0 END), 0) AS pending, COALESCE(SUM(CASE WHEN review_state = 'verified' THEN 1 ELSE 0 END), 0) AS verified, COALESCE(SUM(CASE WHEN review_state = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected FROM listings"
           ),
     ]);
     const listings = rows.slice(0, 50);
@@ -64,23 +70,51 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
 
-    const body = await req.json();
-    const { id, state, moderator_id, previous_state, reason } = body;
+    const { userId } = await auth();
+    const user = await currentUser();
+    if (!userId || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const rateLimitResponse = await rateLimitRequest(req, "USER_WRITE_LIMITER", "listing-moderation", userId);
+    if (rateLimitResponse) return rateLimitResponse;
 
-    if (!id || !state) {
+    const parsedBody = await readJsonBody(req, 16 * 1024);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.body as Record<string, unknown>;
+    const { id, state, reason } = body;
+
+    if (typeof id !== "string" || id.length > 128 ||
+        typeof state !== "string" || !["pending", "verified", "rejected", "draft"].includes(state) ||
+        (reason !== undefined && (typeof reason !== "string" || reason.length > 500))) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
-    await updateListingReviewState(id, state);
-    await createModerationLog({
-      listing_id: id,
-      moderator_id: moderator_id || "admin_session",
-      previous_state: previous_state || "pending",
-      new_state: state,
-      reason: reason || `Status changed to ${state}`,
+    const listing = await d1QueryFirst<{ review_state: string }>(
+      "SELECT review_state FROM listings WHERE id = ?",
+      [id]
+    );
+    if (!listing) return NextResponse.json({ error: "Listing not found" }, { status: 404 });
+
+    const email = user.primaryEmailAddress?.emailAddress || user.emailAddresses?.[0]?.emailAddress || "";
+    if (!email) return NextResponse.json({ error: "Admin account email is unavailable." }, { status: 400 });
+    await upsertUserProfile({
+      id: userId,
+      email,
+      full_name: [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || undefined,
+      avatar_url: user.imageUrl || undefined,
     });
 
-    return NextResponse.json({ success: true });
+    await d1Batch([
+      {
+        sql: "UPDATE listings SET review_state = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+        params: [state, id],
+      },
+      {
+        sql: `INSERT INTO moderation_logs (id, listing_id, moderator_id, previous_state, new_state, reason)
+              VALUES (?, ?, ?, ?, ?, ?)`,
+        params: [crypto.randomUUID(), id, userId, listing.review_state, state, typeof reason === "string" && reason.trim() ? reason.trim() : `Status changed to ${state}`],
+      },
+    ]);
+
+    return NextResponse.json({ success: true, previous_state: listing.review_state, state });
   } catch (error) {
     console.error("PATCH /api/admin/listings error:", error);
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });

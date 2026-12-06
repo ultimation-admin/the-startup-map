@@ -14,7 +14,6 @@ const isPublicRoute = createRouteMatcher([
   "/sso-callback(.*)",
   "/p/(.*)",
   "/s/(.*)",
-  "/articles(.*)",
   "/terms-of-service(.*)",
   "/privacy-policy(.*)",
   "/api/branding",
@@ -22,16 +21,22 @@ const isPublicRoute = createRouteMatcher([
   "/api/communities",
   "/api/listings(.*)",
   "/api/posts(.*)",
+  "/api/jobs",
   "/api/spotlights",
   "/api/media(.*)",
-  "/api/articles(.*)",
 ]);
+const isProfileSetupRoute = createRouteMatcher(["/profile/setup(.*)"]);
 
 export default clerkMiddleware(async (auth, req) => {
   const isApiRoute = req.nextUrl.pathname.startsWith("/api");
 
-  // All non-GET API routes strictly require authentication
-  if (isApiRoute && req.method !== "GET") {
+  if (isProfileSetupRoute(req)) {
+    await auth.protect();
+    return;
+  }
+
+  // All non-safe API routes strictly require authentication
+  if (isApiRoute && req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
     const { userId } = await auth();
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

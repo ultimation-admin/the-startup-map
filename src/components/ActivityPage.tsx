@@ -1,6 +1,30 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import Link from "next/link";
+import { Bell, CheckCheck, Heart, MessageSquare, Repeat2 } from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import {
+  asyncResourceReducer,
+  idleResource,
+  operationReducer,
+} from "@/lib/stateMachines/asyncResource";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type ActivityItem = {
   id: string;
@@ -13,36 +37,110 @@ type ActivityItem = {
   is_read: number;
 };
 
-export function ActivityPage({ userId, isSignedIn, onRequireAuth }: { userId: string; isSignedIn: boolean; onRequireAuth: () => void }) {
-  const [items, setItems] = useState<ActivityItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [filter, setFilter] = useState<"All" | "Unread">("All");
-  const [markingAllRead, setMarkingAllRead] = useState(false);
+type ActivityFilter = "All" | "Unread" | "Likes" | "Replies";
+const activityFilters: ActivityFilter[] = ["All", "Unread", "Likes", "Replies"];
 
-  const loadActivity = useCallback(async (signal?: AbortSignal) => {
-    if (!isSignedIn) {
-      setItems([]);
-      setLoadError("");
-      setActionError("");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setLoadError("");
-    try {
-      const response = await fetch("/api/notifications", { signal, cache: "no-store" });
-      if (!response.ok) throw new Error("Couldn’t load activity. Try again.");
-      const data = await response.json();
-      if (!signal?.aborted) setItems(Array.isArray(data.notifications) ? data.notifications : []);
-    } catch (reason) {
-      if (signal?.aborted || (reason instanceof DOMException && reason.name === "AbortError")) return;
-      setLoadError(reason instanceof Error ? reason.message : "Couldn’t load activity. Try again.");
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [isSignedIn]);
+function NotificationTypeBadge({ type }: { type: ActivityItem["type"] }) {
+  if (type === "like") {
+    return (
+      <span
+        className="activity-type-badge is-like inline-flex size-5 items-center justify-center rounded-full bg-rose-500 text-white"
+        aria-hidden="true"
+      >
+        <Heart className="size-3 fill-current" />
+      </span>
+    );
+  }
+  if (type === "reply") {
+    return (
+      <span
+        className="activity-type-badge is-reply inline-flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
+        aria-hidden="true"
+      >
+        <MessageSquare className="size-3 fill-current" />
+      </span>
+    );
+  }
+  return (
+    <span
+      className="activity-type-badge is-repost inline-flex size-5 items-center justify-center rounded-full bg-emerald-600 text-white"
+      aria-hidden="true"
+    >
+      <Repeat2 className="size-3" />
+    </span>
+  );
+}
+
+export function ActivityPage({
+  userId,
+  isSignedIn,
+  onRequireAuth,
+}: {
+  userId: string;
+  isSignedIn: boolean;
+  onRequireAuth: () => void;
+}) {
+  const [activityRequest, dispatchActivityRequest] = useReducer(
+    asyncResourceReducer<ActivityItem[]>,
+    undefined,
+    idleResource<ActivityItem[]>
+  );
+  const requestId = useRef(0);
+  const items = activityRequest.data || [];
+  const loading =
+    activityRequest.status === "idle" || activityRequest.status === "loading";
+  const loadError =
+    activityRequest.status === "error" ? activityRequest.error : "";
+  const [readOperation, dispatchReadOperation] = useReducer(operationReducer, {
+    status: "idle",
+  });
+  const [filter, setFilter] = useState<ActivityFilter>("All");
+  const markingAllRead = readOperation.status === "pending";
+  const actionError =
+    readOperation.status === "error" ? readOperation.message : "";
+
+  const loadActivity = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isSignedIn) {
+        dispatchActivityRequest({ type: "reset" });
+        dispatchReadOperation({ type: "reset" });
+        return;
+      }
+      const activeRequestId = ++requestId.current;
+      dispatchActivityRequest({ type: "start", requestId: activeRequestId });
+      try {
+        const response = await fetch("/api/notifications", {
+          signal,
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("Couldn’t load activity. Try again.");
+        const data = await response.json();
+        if (!signal?.aborted) {
+          dispatchActivityRequest({
+            type: "success",
+            requestId: activeRequestId,
+            data: Array.isArray(data.notifications) ? data.notifications : [],
+          });
+        }
+      } catch (reason) {
+        if (
+          signal?.aborted ||
+          (reason instanceof DOMException && reason.name === "AbortError")
+        ) {
+          return;
+        }
+        dispatchActivityRequest({
+          type: "failure",
+          requestId: activeRequestId,
+          error:
+            reason instanceof Error
+              ? reason.message
+              : "Couldn’t load activity. Try again.",
+        });
+      }
+    },
+    [isSignedIn]
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -52,117 +150,230 @@ export function ActivityPage({ userId, isSignedIn, onRequireAuth }: { userId: st
 
   const markAllRead = async () => {
     if (markingAllRead) return;
-    setMarkingAllRead(true);
-    setActionError("");
+    dispatchReadOperation({ type: "start" });
     try {
       const response = await fetch("/api/notifications", { method: "PATCH" });
       if (!response.ok) throw new Error("Couldn’t update activity. Try again.");
-      setItems((current) => current.map((item) => ({ ...item, is_read: 1 })));
+      dispatchActivityRequest({
+        type: "update",
+        data: items.map((item) => ({ ...item, is_read: 1 })),
+      });
+      dispatchReadOperation({ type: "success" });
+      toast.success("All notifications marked as read");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("startupmap:notifications-updated"));
+      }
     } catch (reason) {
-      setActionError(reason instanceof Error ? reason.message : "Couldn’t update activity. Try again.");
-    } finally {
-      setMarkingAllRead(false);
+      dispatchReadOperation({
+        type: "failure",
+        message:
+          reason instanceof Error
+            ? reason.message
+            : "Couldn’t update activity. Try again.",
+      });
     }
   };
 
-  const handleFilterKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, current: "All" | "Unread") => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
-    event.preventDefault();
-    const next = event.key === "Home" || event.key === "ArrowLeft"
-      ? "All"
-      : event.key === "End" || event.key === "ArrowRight"
-        ? "Unread"
-        : current;
-    setFilter(next);
-    document.getElementById(`activity-filter-${next.toLowerCase()}`)?.focus();
-  };
-
-  const visibleItems = filter === "Unread" ? items.filter((item) => !item.is_read) : items;
+  const visibleItems = items.filter((item) => {
+    if (filter === "Unread") return !item.is_read;
+    if (filter === "Likes") return item.type === "like";
+    if (filter === "Replies") return item.type === "reply";
+    return true;
+  });
 
   return (
-    <section className="tab-page activity-page" aria-labelledby="activity-title">
-      <header className="tab-page-heading activity-heading">
-        <div>
-          <p className="eyebrow">YOUR NETWORK</p>
-          <h1 id="activity-title">Activity</h1>
-          <p>Replies and reactions to your posts.</p>
+    <section
+      className="tab-page activity-page mx-auto flex w-full max-w-2xl flex-col gap-5 px-4 py-6"
+      aria-labelledby="activity-title"
+    >
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <p className="text-primary text-xs font-semibold tracking-wider uppercase">
+            Your network
+          </p>
+          <h1 id="activity-title" className="text-2xl font-bold tracking-tight">
+            Activity
+          </h1>
+          <p className="text-muted-foreground text-sm">
+            Post likes, replies, and reposts.
+          </p>
         </div>
-        {isSignedIn && items.some((item) => !item.is_read) && (
-          <button type="button" className="text-action" disabled={markingAllRead} onClick={() => void markAllRead()}>
+        {isSignedIn && items.some((item) => !item.is_read) ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={markingAllRead}
+            onClick={() => void markAllRead()}
+          >
+            {markingAllRead ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <CheckCheck data-icon="inline-start" />
+            )}
             {markingAllRead ? "Marking read…" : "Mark all read"}
-          </button>
-        )}
+          </Button>
+        ) : null}
       </header>
 
       {!isSignedIn ? (
-        <div className="tab-empty-state">
-          <h2>Sign in to see your activity</h2>
-          <p>Replies and reactions to your posts will show up here.</p>
-          <button className="primary-action" type="button" onClick={onRequireAuth}>Sign in</button>
-        </div>
+        <Empty className="border-border bg-card rounded-xl border p-8">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <Bell />
+            </EmptyMedia>
+            <EmptyTitle>Sign in to see your activity</EmptyTitle>
+            <EmptyDescription>
+              Post likes, replies, and reposts will show up here.
+            </EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button type="button" onClick={onRequireAuth}>
+              Sign in
+            </Button>
+          </EmptyContent>
+        </Empty>
       ) : (
-        <>
-          <div className="activity-filters" role="tablist" aria-label="Activity filter">
-            {(["All", "Unread"] as const).map((item) => (
-              <button
-                id={`activity-filter-${item.toLowerCase()}`}
-                type="button"
-                role="tab"
-                aria-selected={filter === item}
-                aria-controls="activity-panel"
-                tabIndex={filter === item ? 0 : -1}
-                className={filter === item ? "active" : ""}
-                key={item}
-                onClick={() => setFilter(item)}
-                onKeyDown={(event) => handleFilterKeyDown(event, item)}
-              >
+        <Tabs
+          value={filter}
+          onValueChange={(value) => setFilter(value as ActivityFilter)}
+          className="flex flex-col gap-4"
+        >
+          <TabsList variant="line" className="border-border w-full justify-start border-b">
+            {activityFilters.map((item) => (
+              <TabsTrigger key={item} value={item}>
                 {item}
-              </button>
+              </TabsTrigger>
             ))}
-          </div>
+          </TabsList>
 
-          {loadError && (
-            <div className="tab-error" role="alert">
-              <p>{loadError}</p>
-              <button type="button" onClick={() => void loadActivity()}>Try again</button>
-            </div>
-          )}
-          {actionError && <p className="tab-error" role="alert">{actionError}</p>}
+          {loadError ? (
+            <Alert variant="destructive">
+              <AlertDescription className="flex items-center justify-between gap-3">
+                <span>{loadError}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadActivity()}
+                >
+                  Try again
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : null}
 
-          <div id="activity-panel" role="tabpanel" tabIndex={0} aria-labelledby={`activity-filter-${filter.toLowerCase()}`}>
+          {actionError ? (
+            <Alert variant="destructive">
+              <AlertDescription>{actionError}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <TabsContent value={filter} className="flex flex-col gap-2.5 outline-none">
             {loading ? (
-              <div className="activity-loading" role="status" aria-label="Loading activity">
-                {Array.from({ length: 4 }, (_, index) => <div className="activity-loading-row" key={index}><span /><div><i /><i /><i /></div></div>)}
+              <div className="flex flex-col gap-2.5" role="status" aria-label="Loading activity">
+                {Array.from({ length: 4 }, (_, index) => (
+                  <Card key={index} className="py-3.5">
+                    <CardContent className="flex items-center gap-3 px-4">
+                      <Skeleton className="size-10 rounded-full" />
+                      <div className="flex flex-1 flex-col gap-1.5">
+                        <Skeleton className="h-3.5 w-2/3" />
+                        <Skeleton className="h-3 w-1/2" />
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
               </div>
             ) : loadError ? null : visibleItems.length ? (
-              <div className="activity-list">
+              <div className="flex flex-col gap-2.5">
                 {visibleItems.map((item) => (
-                  <a
+                  <Link
                     key={item.id}
                     href={`/#post-${encodeURIComponent(item.post_id)}`}
-                    className={`activity-row${!item.is_read ? " unread" : ""}`}
-                    aria-label={`${item.actor_name} ${item.type === "like" ? "liked" : item.type === "reply" ? "replied to" : "reposted"} your post`}
+                    className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={`${item.actor_name} ${
+                      item.type === "like"
+                        ? "liked"
+                        : item.type === "reply"
+                        ? "replied to"
+                        : "reposted"
+                    } your post`}
                   >
-                    <span className="activity-avatar" aria-hidden="true">
-                      {item.actor_avatar ? <img src={item.actor_avatar} alt="" loading="lazy" decoding="async" /> : item.actor_name.slice(0, 1).toUpperCase()}
-                    </span>
-                    <span className="activity-copy">
-                      <span><strong>{item.actor_name}</strong> {item.type === "like" ? "liked your post" : item.type === "reply" ? "replied to your post" : "reposted your post"}</span>
-                      <small>{item.post_preview || "View the conversation"}</small>
-                      <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
-                    </span>
-                    {!item.is_read && <span className="activity-unread-dot" aria-label="Unread" />}
-                  </a>
+                    <Card
+                      className={cn(
+                        "hover:bg-muted/40 py-3.5 transition-colors",
+                        !item.is_read && "border-primary/30 bg-primary/5"
+                      )}
+                    >
+                      <CardContent className="flex items-start gap-3 px-4">
+                        <div className="relative shrink-0" aria-hidden="true">
+                          <Avatar className="size-10">
+                            {item.actor_avatar ? (
+                              <AvatarImage src={item.actor_avatar} alt="" />
+                            ) : null}
+                            <AvatarFallback className="bg-muted font-semibold">
+                              {item.actor_name.slice(0, 1).toUpperCase()}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="absolute -right-1 -bottom-1">
+                            <NotificationTypeBadge type={item.type} />
+                          </div>
+                        </div>
+
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <p className="text-sm leading-snug">
+                            <span className="font-semibold">{item.actor_name}</span>{" "}
+                            <span className="text-muted-foreground">
+                              {item.type === "like"
+                                ? "liked your post"
+                                : item.type === "reply"
+                                ? "replied to your post"
+                                : "reposted your post"}
+                            </span>
+                          </p>
+                          <p className="text-muted-foreground truncate text-xs">
+                            {item.post_preview || "View the conversation"}
+                          </p>
+                          <time
+                            className="text-muted-foreground/80 mt-0.5 text-[11px]"
+                            dateTime={item.created_at}
+                          >
+                            {new Date(item.created_at).toLocaleString()}
+                          </time>
+                        </div>
+
+                        {!item.is_read ? (
+                          <span
+                            className="bg-primary mt-1.5 size-2 shrink-0 rounded-full"
+                            aria-label="Unread"
+                          />
+                        ) : null}
+                      </CardContent>
+                    </Card>
+                  </Link>
                 ))}
               </div>
             ) : (
-              <div className="tab-empty-state">
-                <h2>{filter === "Unread" ? "You’re all caught up" : "No activity yet"}</h2>
-                <p>{filter === "Unread" ? "New replies and reactions will appear here." : "When someone replies to, likes, or reposts one of your posts, you’ll see it here."}</p>
-              </div>
+              <Empty className="border-border bg-card rounded-xl border p-8">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Bell />
+                  </EmptyMedia>
+                  <EmptyTitle>
+                    {filter === "Unread"
+                      ? "You’re all caught up"
+                      : `No ${filter === "All" ? "activity" : filter.toLowerCase()} yet`}
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    {filter === "Unread"
+                      ? "New post likes, replies, and reposts will appear here."
+                      : "When someone likes, replies to, or reposts one of your posts, you’ll see it here."}
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
             )}
-          </div>
-        </>
+          </TabsContent>
+        </Tabs>
       )}
     </section>
   );

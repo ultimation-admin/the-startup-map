@@ -101,9 +101,9 @@ export const SAFE_DOM_GUARD_SCRIPT = `
     };
   }
 
-  patchRemoveChild(Node.prototype);
-  patchRemoveChild(Element.prototype);
-  patchInsertBefore(Node.prototype);
-  patchInsertBefore(Element.prototype);
+  if (typeof Node !== 'undefined' && Node.prototype) {
+    patchRemoveChild(Node.prototype);
+    patchInsertBefore(Node.prototype);
+  }
 })();
 `;

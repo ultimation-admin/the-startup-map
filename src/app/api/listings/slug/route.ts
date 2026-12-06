@@ -1,16 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
-import { fetchListingBySlug, isAdminUser } from "@/lib/db";
+import { fetchListingBySlug } from "@/lib/db";
+import { isAuthorizedAdmin } from "@/lib/adminAuth";
 import { maskPhoneNumber } from "@/lib/security";
+import { rateLimitRequest } from "@/lib/requestRateLimit";
 
 export async function GET(req: NextRequest) {
   try {
+    const { userId } = await auth();
+    const rateLimitResponse = await rateLimitRequest(req, "PUBLIC_READ_LIMITER", "listing-by-slug", userId || undefined);
+    if (rateLimitResponse) return rateLimitResponse;
     const { searchParams } = new URL(req.url);
     const type = searchParams.get("type") || "startup";
     const slug = searchParams.get("slug");
 
-    if (!slug) {
-      return NextResponse.json({ error: "Slug parameter is required" }, { status: 400 });
+    if (!slug || slug.length > 120 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(slug) ||
+        !["startup", "person", "p", "s", "vc"].includes(type)) {
+      return NextResponse.json({ error: "Valid profile type and slug parameters are required" }, { status: 400 });
     }
 
     const listing = await fetchListingBySlug(type, slug);
@@ -18,9 +24,11 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Profile not found" }, { status: 404 });
     }
 
-    const { userId } = await auth();
-    const isAdmin = userId ? await isAdminUser(userId) : false;
+    const isAdmin = userId ? await isAuthorizedAdmin(req) : false;
     const isOwner = Boolean(userId && userId === listing.owner_id);
+    if (!isOwner && !isAdmin && listing.review_state !== "verified") {
+      return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+    }
 
     const sanitizedListing = (isOwner || isAdmin || !listing.phone_number)
       ? listing

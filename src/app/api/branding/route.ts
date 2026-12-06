@@ -1,22 +1,19 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
-import { fetchBrandingSettings } from "@/lib/db";
+import { getPublicBranding } from "@/lib/server/dal/settings";
+import { createApiHandler } from "@/lib/apiHandler";
 
-export async function GET() {
-  try {
-    const branding = await fetchBrandingSettings();
+export const GET = createApiHandler({
+  rateLimiter: "PUBLIC_READ_LIMITER",
+  rateLimitScope: "branding",
+  handler: async () => {
+    const branding = await getPublicBranding();
     return NextResponse.json(branding, {
       headers: {
         "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0",
         Pragma: "no-cache",
       },
     });
-  } catch (error: any) {
-    console.error("GET /api/branding error:", error);
-    return NextResponse.json(
-      { logo_url: null, favicon_url: null },
-      { status: 500 }
-    );
-  }
-}
+  },
+});

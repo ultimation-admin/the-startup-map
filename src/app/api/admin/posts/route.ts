@@ -2,12 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { d1Query } from "@/lib/d1";
 import { deleteCommunityPost } from "@/lib/db";
 import { isAuthorizedAdmin } from "@/lib/adminAuth";
+import { auth } from "@clerk/nextjs/server";
+import { rateLimitRequest } from "@/lib/requestRateLimit";
 
 export async function GET(req: NextRequest) {
   try {
     if (!(await isAuthorizedAdmin(req))) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
+    const { userId } = await auth();
+    const limited = await rateLimitRequest(req, "PUBLIC_READ_LIMITER", "admin-posts", userId || undefined);
+    if (limited) return limited;
 
     const cursor = req.nextUrl.searchParams.get("cursor");
     const separator = cursor?.indexOf("|") ?? -1;
@@ -34,6 +39,9 @@ export async function DELETE(req: NextRequest) {
     if (!(await isAuthorizedAdmin(req))) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
+    const { userId } = await auth();
+    const limited = await rateLimitRequest(req, "USER_WRITE_LIMITER", "admin-post-delete", userId || undefined);
+    if (limited) return limited;
 
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id");

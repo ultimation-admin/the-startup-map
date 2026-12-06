@@ -2,10 +2,13 @@ export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
 import { auth, currentUser } from "@clerk/nextjs/server";
-import { fetchListings, fetchUserListings, createListing, upsertUserProfile, isAdminUser } from "@/lib/db";
+import { createListing, fetchUserListings, upsertUserProfile } from "@/lib/db";
+import { isAuthorizedAdmin } from "@/lib/adminAuth";
 import { maskPhoneNumber } from "@/lib/security";
 import { rateLimitRequest } from "@/lib/requestRateLimit";
 import { getEdgeCachedResponse, storeEdgeCachedResponse } from "@/lib/edgeResponseCache";
+import { ForbiddenDataAccessError, listDirectoryData } from "@/lib/server/dal/directory";
+import { readJsonBody } from "@/lib/requestBody";
 
 export async function GET(req: NextRequest) {
   try {
@@ -23,11 +26,7 @@ export async function GET(req: NextRequest) {
     const requestedLimit = Number.parseInt(searchParams.get("limit") || "250", 10);
     const limit = Number.isFinite(requestedLimit) ? Math.min(500, Math.max(1, requestedLimit)) : 250;
 
-    let userId: string | null = null;
-    try {
-      const authObj = await auth();
-      userId = authObj.userId;
-    } catch {}
+    const { userId } = await auth();
 
     const rateLimitResponse = await rateLimitRequest(req, "PUBLIC_READ_LIMITER", "listings", userId || undefined);
     if (rateLimitResponse) return rateLimitResponse;
@@ -38,10 +37,12 @@ export async function GET(req: NextRequest) {
       if (cachedResponse) return cachedResponse;
     }
 
-    const isAdmin = userId ? await isAdminUser(userId) : false;
-    const listingPage = ownerId
-      ? { listings: await fetchUserListings(ownerId), hasMore: false, nextCursor: null }
-      : await fetchListings({ city, type, sector, stage, role, vcStage, vcType, query, cursor, limit });
+    const isAdmin = userId ? await isAuthorizedAdmin(req) : false;
+    const listingPage = await listDirectoryData({
+      actorId: userId,
+      ownerId,
+      filters: { city, type, sector, stage, role, vcStage, vcType, query, cursor, limit },
+    });
     const listings = listingPage.listings;
 
     const sanitizedListings = listings.map((l) => {
@@ -75,6 +76,9 @@ export async function GET(req: NextRequest) {
     return response;
 
   } catch (error) {
+    if (error instanceof ForbiddenDataAccessError) {
+      return NextResponse.json({ error: error.message }, { status: 403 });
+    }
     console.error("GET /api/listings error:", error);
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }
@@ -86,20 +90,54 @@ export async function POST(req: NextRequest) {
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const rateLimitResponse = await rateLimitRequest(req, "USER_WRITE_LIMITER", "listing-create", userId);
+    if (rateLimitResponse) return rateLimitResponse;
 
     const user = await currentUser();
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
+    const parsedBody = await readJsonBody(req, 32 * 1024);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.body as Record<string, unknown>;
     const { name, type, city, sector, website, description, stage, logo_url, tweet_url, phone_number, latitude, longitude } = body;
-
-    if (!name || !type || !city || !sector) {
+    if (
+      typeof name !== "string" || name.trim().length < 2 || name.trim().length > 100 ||
+      typeof type !== "string" || !["startup", "vc", "person"].includes(type) ||
+      typeof city !== "string" || !city.trim() || city.trim().length > 120 ||
+      typeof sector !== "string" || !sector.trim() || sector.trim().length > 100
+    ) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
-    const userEmail = user.emailAddresses?.[0]?.emailAddress || "";
+    const optionalTextFields = [website, description, stage, logo_url, tweet_url, phone_number];
+    if (optionalTextFields.some((value) => value !== undefined && value !== null && typeof value !== "string")) {
+      return NextResponse.json({ error: "Invalid listing fields." }, { status: 400 });
+    }
+    if ((description as string | undefined)?.length && (description as string).length > 4000) {
+      return NextResponse.json({ error: "Description must be 4,000 characters or fewer." }, { status: 400 });
+    }
+    if ((phone_number as string | undefined)?.length && (phone_number as string).length > 40) {
+      return NextResponse.json({ error: "Phone number is too long." }, { status: 400 });
+    }
+    for (const [field, value] of [["Website", website], ["Link", tweet_url]] as const) {
+      if (typeof value === "string" && value.trim()) {
+        try {
+          const parsed = new URL(value.trim());
+          if (!["http:", "https:"].includes(parsed.protocol)) throw new Error();
+        } catch {
+          return NextResponse.json({ error: `${field} must be a valid HTTP or HTTPS URL.` }, { status: 400 });
+        }
+      }
+    }
+    if ((latitude !== undefined && (typeof latitude !== "number" || !Number.isFinite(latitude) || latitude < -90 || latitude > 90)) ||
+        (longitude !== undefined && (typeof longitude !== "number" || !Number.isFinite(longitude) || longitude < -180 || longitude > 180))) {
+      return NextResponse.json({ error: "Coordinates are invalid." }, { status: 400 });
+    }
+
+    const userEmail = user.primaryEmailAddress?.emailAddress || user.emailAddresses?.[0]?.emailAddress || "";
+    if (!userEmail) return NextResponse.json({ error: "Your account needs a verified email address." }, { status: 400 });
     await upsertUserProfile({
       id: user.id,
       email: userEmail,
@@ -118,18 +156,18 @@ export async function POST(req: NextRequest) {
 
     const listing = await createListing(
       {
-        name,
-        type,
-        city,
-        sector,
-        website,
-        description,
-        stage,
-        logo_url,
-        tweet_url,
-        phone_number,
-        latitude,
-        longitude,
+        name: name as string,
+        type: type as "startup" | "vc" | "person",
+        city: city as string,
+        sector: sector as string,
+        website: website as string | undefined,
+        description: description as string | undefined,
+        stage: stage as string | undefined,
+        logo_url: logo_url as string | undefined,
+        tweet_url: tweet_url as string | undefined,
+        phone_number: phone_number as string | undefined,
+        latitude: latitude as number | undefined,
+        longitude: longitude as number | undefined,
       },
       user.id
     );

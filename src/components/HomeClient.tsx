@@ -1,9 +1,24 @@
 "use client";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import type { Map as MapLibreMap } from "maplibre-gl";
+import { ArrowRight, BadgeCheck, RotateCcw, X } from "lucide-react";
 import type { Listing } from "@/lib/db";
-import { getPublicMediaUrl, getFaviconMimeType } from "@/lib/r2";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const Map = dynamic(
   () => import("@/components/ui/map").then((mod) => mod.Map),
@@ -17,19 +32,18 @@ const MarkerContent = dynamic(
   () => import("@/components/ui/map").then((mod) => mod.MarkerContent),
   { ssr: false }
 );
-import { AddListingForm } from "@/components/AddListingForm";
-import { UserProfilePanel } from "@/components/UserProfilePanel";
-import { ProfileAvatarStack } from "@/components/ProfileAvatarStack";
-import { DedicatedProfileStudio } from "@/components/DedicatedProfileStudio";
-import { SpotlightsBar } from "@/components/SpotlightsBar";
-import { InlineSpotlightStoryPlayer } from "@/components/InlineSpotlightStoryPlayer";
-import { CommunityFeed } from "@/components/CommunityFeed";
-import { SearchPage, type ExploreCategory } from "@/components/SearchPage";
-import { ActivityPage } from "@/components/ActivityPage";
-import { SpotlightStory } from "@/lib/spotlights";
-import { JobPostingsModal } from "@/components/JobPostingsModal";
-import { FeedOnboardingModal } from "@/components/FeedOnboardingModal";
-import { SignInHeaderIllustration, SignUpHeaderIllustration } from "@/components/AuthIllustrations";
+import type { ExploreCategory } from "@/components/SearchPage";
+
+const AddListingForm = dynamic(() => import("@/components/AddListingForm").then((mod) => mod.AddListingForm));
+const UserProfilePanel = dynamic(() => import("@/components/UserProfilePanel").then((mod) => mod.UserProfilePanel));
+const DedicatedProfileStudio = dynamic(() => import("@/components/DedicatedProfileStudio").then((mod) => mod.DedicatedProfileStudio));
+const CommunityFeed = dynamic(() => import("@/components/CommunityFeed").then((mod) => mod.CommunityFeed));
+const SearchPage = dynamic(() => import("@/components/SearchPage").then((mod) => mod.SearchPage));
+const ActivityPage = dynamic(() => import("@/components/ActivityPage").then((mod) => mod.ActivityPage));
+const JobPostingsModal = dynamic(() => import("@/components/JobPostingsModal").then((mod) => mod.JobPostingsModal));
+const FeedOnboardingModal = dynamic(() => import("@/components/FeedOnboardingModal").then((mod) => mod.FeedOnboardingModal));
+const SignInHeaderIllustration = dynamic(() => import("@/components/AuthIllustrations").then((mod) => mod.SignInHeaderIllustration));
+const SignUpHeaderIllustration = dynamic(() => import("@/components/AuthIllustrations").then((mod) => mod.SignUpHeaderIllustration));
 
 import { SearchIcon, MapPinIcon } from "@/components/Icons";
 import {
@@ -55,33 +69,6 @@ import {
   VC_STAGE_OPTIONS,
   VC_TYPE_OPTIONS,
 } from "@/components/FilterDropdowns";
-
-function buildListingFilterParams(filters: {
-  city?: string;
-  type?: string;
-  stage?: string;
-  sector?: string;
-  role?: string;
-  vcStage?: string;
-  vcType?: string;
-  query?: string;
-}) {
-  const params = new URLSearchParams();
-  const values: Array<[string, string | undefined]> = [
-    ["city", filters.city],
-    ["type", filters.type],
-    ["stage", filters.stage],
-    ["sector", filters.sector],
-    ["role", filters.role],
-    ["vc_stage", filters.vcStage],
-    ["vc_type", filters.vcType],
-    ["q", filters.query],
-  ];
-  for (const [key, value] of values) {
-    if (value && !value.startsWith("All ") && value !== "All Cities") params.set(key, value);
-  }
-  return params;
-}
 
 async function fetchListingPages(
   filters: URLSearchParams,
@@ -141,16 +128,16 @@ const clerkInlineAppearance = {
     formFieldLabelRow: "block mb-0.5",
     formFieldLabel: "text-[11.5px] font-semibold text-[#757575] normal-case block mb-0.5",
     formFieldInput:
-      "rounded-[10px] border border-transparent bg-[#E3E3E3] focus:bg-white focus:border-[#000000] focus:ring-2 focus:ring-[#000000]/25 text-[13px] px-3 text-black font-medium transition-all duration-100 placeholder:text-[#757575] h-[38px]",
+      "rounded-[10px] border border-transparent bg-[#E3E3E3] focus:bg-white focus:border-[#000000] focus:ring-2 focus:ring-[#000000]/25 text-[13px] px-3 text-black font-medium transition-colors duration-150 placeholder:text-[#757575] h-[38px]",
     formButtonPrimary:
-    "bg-[#f85900] hover:bg-[#e04f00] text-white font-semibold rounded-[10px] h-[38px] text-[13px] normal-case shadow-none transition-colors mt-1",
+    "bg-[#084eee] hover:bg-[#063fc6] text-white font-semibold rounded-[10px] h-[38px] text-[13px] normal-case shadow-none transition-colors mt-1",
     dividerRow: "order-2 my-2",
     dividerLine: "bg-[#E3E3E3]",
     dividerText: "text-[11px] font-medium text-[#757575] lowercase px-2 bg-white",
     socialButtons: "order-3 flex flex-col gap-1.5 m-0",
     socialButtonsRoot: "order-3 m-0",
     socialButtonsBlockButton:
-      "rounded-full border border-[#E3E3E3] bg-white hover:bg-[#E3E3E3] text-black text-[13px] font-semibold h-[38px] px-4 transition-all duration-100 hover:scale-[1.01] active:scale-[0.98] shadow-xs",
+      "rounded-[8px] border border-[#E3E3E3] bg-white hover:bg-[#E3E3E3] text-black text-[13px] font-semibold h-[38px] px-4 transition-colors duration-150 shadow-none",
     socialButtonsBlockButtonText: "font-semibold text-[13px] text-black",
     footer: "hidden",
     footerAction: "hidden",
@@ -189,16 +176,15 @@ function ClerkUserSubscriber({
 }
 
 interface HomeClientProps {
-  initialBranding?: {
-    logo_url: string | null;
-    favicon_url: string | null;
-  };
   initialTab?: "home" | "explore" | "search" | "trending" | "map" | "activity" | "profile";
+  initialListings?: Listing[];
 }
 
-export default function HomeClient({ initialBranding, initialTab = "home" }: HomeClientProps) {
+export default function HomeClient({ initialTab = "home", initialListings }: HomeClientProps) {
+  const router = useRouter();
   const tab = initialTab;
   const isExploreTab = tab === "explore" || tab === "map" || tab === "search";
+  const isMapTab = isExploreTab;
   const [isMounted, setIsMounted] = useState(false);
   useEffect(() => {
     setIsMounted(true);
@@ -214,7 +200,7 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
   const handleAuthChange = useCallback((auth: { user: any; isSignedIn: boolean; isLoaded: boolean }) => {
     setAuthData(auth);
   }, []);
-  const [listings, setListings] = useState<Listing[]>([]);
+  const [listings, setListings] = useState<Listing[]>(() => initialListings || []);
   const initialListingsRequest = useRef<Promise<Listing[]> | null>(null);
   const [selected, setSelected] = useState<Listing | null>(null);
   const [query, setQuery] = useState("");
@@ -222,6 +208,7 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
   // Primary Type selection
   const [selectedType, setSelectedType] = useState("All Types");
   const [searchCategory, setSearchCategory] = useState<ExploreCategory>("All");
+  const [exploreResultCount, setExploreResultCount] = useState<number | null>(null);
 
   // Secondary Type-Specific filter selections
   const [selectedStage, setSelectedStage] = useState("All Stages");
@@ -239,13 +226,21 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
     setSelectedVcStage("All Investment Stages");
     setSelectedVcType("All Fund Types");
   };
-  const [mobileTab, setMobileTab] = useState<"feed" | "map">(initialTab === "map" ? "map" : "feed");
+  const [mobileTab, setMobileTab] = useState<"feed" | "map">(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const pathParts = window.location.pathname.split("/").filter(Boolean);
+      if (params.get("q") || params.get("view") === "add-listing" || (pathParts.length === 2 && (pathParts[0] === "p" || pathParts[0] === "s"))) {
+        return "feed";
+      }
+    }
+    return isExploreTab ? "map" : "feed";
+  });
   const [pickedCoords, setPickedCoords] = useState<[number, number] | null>(null);
   const [map, setMap] = useState<MapLibreMap | null>(null);
   const [mapError, setMapError] = useState(false);
   const [mapRetryKey, setMapRetryKey] = useState(0);
   const [profileLookupError, setProfileLookupError] = useState(false);
-  const authDialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isMounted || map) return;
@@ -254,8 +249,8 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
   }, [isMounted, map, mapRetryKey]);
 
 
-  const [loading, setLoading] = useState(true);
-  type LeftView = "explore" | "add-listing" | "sign-in" | "sign-up" | "profile" | "studio" | "spotlight-story" | "feed";
+  const [loading, setLoading] = useState(() => !(initialListings && initialListings.length > 0));
+  type LeftView = "explore" | "add-listing" | "sign-in" | "sign-up" | "profile" | "studio" | "feed";
   const [leftView, setLeftView] = useState<LeftView>(() => {
     if (typeof window !== "undefined") {
       const urlParams = new URLSearchParams(window.location.search);
@@ -266,13 +261,8 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
     }
     return "explore";
   });
-  useEffect(() => {
-    if (leftView === "sign-in" || leftView === "sign-up") authDialogRef.current?.focus();
-  }, [leftView]);
 
   const [activeProfileForStudio, setActiveProfileForStudio] = useState<Listing | null>(null);
-  const [activeSpotlightsList, setActiveSpotlightsList] = useState<SpotlightStory[]>([]);
-  const [activeSpotlightIndex, setActiveSpotlightIndex] = useState<number>(0);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [showFeedOnboarding, setShowFeedOnboarding] = useState(false);
   const [userInterests, setUserInterests] = useState<string[]>([]);
@@ -302,113 +292,29 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
     setQuery("");
   };
 
-  // Branding (Logo & Favicon) Real-Time Sync State initialized with SSR initialBranding or localStorage cache
-  const [branding, setBranding] = useState<{ logo_url: string | null; favicon_url: string | null }>(() => {
-    if (initialBranding?.logo_url || initialBranding?.favicon_url) {
-      return {
-        logo_url: getPublicMediaUrl(initialBranding.logo_url) || null,
-        favicon_url: getPublicMediaUrl(initialBranding.favicon_url) || null,
-      };
-    }
-    if (typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem("startupmap_branding_cache");
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          return {
-            logo_url: getPublicMediaUrl(parsed.logo_url) || null,
-            favicon_url: getPublicMediaUrl(parsed.favicon_url) || null,
-          };
-        }
-      } catch {}
-    }
-    return { logo_url: null, favicon_url: null };
-  });
-  const [logoLoadFailed, setLogoLoadFailed] = useState(false);
-
-  const updateFaviconHeadLink = (faviconUrl: string | null) => {
-    if (typeof document === "undefined") return;
-    const resolvedUrl = getPublicMediaUrl(faviconUrl) || "/favicon.ico";
-    const mimeType = getFaviconMimeType(resolvedUrl);
-
-    try {
-      const existingLinks = document.querySelectorAll("link[rel*='icon']");
-      if (existingLinks.length > 0) {
-        existingLinks.forEach((el: Element) => {
-          try {
-            el.setAttribute("href", resolvedUrl);
-            if (mimeType) el.setAttribute("type", mimeType);
-          } catch {}
-        });
-      } else {
-        const linkIcon = document.createElement("link");
-        linkIcon.rel = "icon";
-        linkIcon.type = mimeType;
-        linkIcon.href = resolvedUrl;
-        document.head.appendChild(linkIcon);
-      }
-    } catch (e) {
-      console.error("Failed to update favicon head links:", e);
-    }
-  };
-
-  const applyBrandingUpdate = (data: { logo_url?: string | null; favicon_url?: string | null }) => {
-    const logo = getPublicMediaUrl(data.logo_url) || null;
-    const favicon = getPublicMediaUrl(data.favicon_url) || null;
-    const nextObj = { logo_url: logo, favicon_url: favicon };
-    setBranding(nextObj);
-    setLogoLoadFailed(false);
-    updateFaviconHeadLink(favicon);
-    if (typeof window !== "undefined") {
-      try {
-        localStorage.setItem("startupmap_branding_cache", JSON.stringify(nextObj));
-      } catch {}
-    }
-  };
-
   useEffect(() => {
-    // Initial fetch of site branding with cache-busting
-    fetch("/api/branding", { cache: "no-store" })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data) {
-          applyBrandingUpdate(data);
-        }
-      })
-      .catch(() => {});
-
-    // Listen to BroadcastChannel for cross-tab real-time sync
-    let bc: BroadcastChannel | null = null;
-    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
-      bc = new BroadcastChannel("startupmap_branding_channel");
-      bc.onmessage = (e) => {
-        if (e.data && e.data.type === "BRANDING_UPDATED") {
-          applyBrandingUpdate(e.data);
-        }
-      };
-    }
-
-    // Listen to CustomEvent for same-tab instant sync
-    const handleCustomBrandingEvent = (e: any) => {
-      if (e.detail) {
-        applyBrandingUpdate(e.detail);
-      }
-    };
-    if (typeof window !== "undefined") {
-      window.addEventListener("startupmap_branding_updated", handleCustomBrandingEvent);
-    }
-
-    return () => {
-      if (bc) bc.close();
-      if (typeof window !== "undefined") {
-        window.removeEventListener("startupmap_branding_updated", handleCustomBrandingEvent);
-      }
-    };
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("city")) setSelectedCity(params.get("city")!.slice(0, 120));
+    if (params.has("type")) setSelectedType(params.get("type")!.slice(0, 40));
+    if (params.has("stage")) setSelectedStage(params.get("stage")!.slice(0, 100));
+    if (params.has("sector")) setSelectedSector(params.get("sector")!.slice(0, 100));
+    if (params.has("role")) setSelectedRole(params.get("role")!.slice(0, 100));
+    if (params.has("vc_stage")) setSelectedVcStage(params.get("vc_stage")!.slice(0, 100));
+    if (params.has("vc_type")) setSelectedVcType(params.get("vc_type")!.slice(0, 100));
   }, []);
 
   // 3-State touch-draggable bottom sheet ("collapsed" | "default" | "max")
   const [mobileDrawerState, setMobileDrawerState] = useState<"collapsed" | "default" | "max">("default");
   const [dragOffsetY, setDragOffsetY] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (map && mobileTab === "map") {
+      const timer = setTimeout(() => {
+        map.resize();
+      }, 60);
+      return () => clearTimeout(timer);
+    }
+  }, [mobileTab, map]);
 
   useEffect(() => {
     if (map) {
@@ -518,7 +424,7 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
         .then((res) => res.json())
         .then((data) => {
           const listings = Array.isArray(data) ? data : (data.listings || []);
-          const isApproved = listings.some((l: any) => l.review_state === "verified" || l.review_state === "approved");
+          const isApproved = listings.some((l: any) => l.review_state === "verified");
           const dismissedAt = Number(localStorage.getItem(`startupmap_feed_onboarding_dismissed_${clerkUser.id}`) || 0);
           const recentlyDismissed = dismissedAt > 0 && Date.now() - dismissedAt < 7 * 24 * 60 * 60 * 1000;
           if (isApproved && !hasOnboarded && !recentlyDismissed) {
@@ -530,10 +436,9 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
       fetch("/api/profile/sync", { method: "POST" })
         .then((res) => res.json())
         .then((data) => {
-          if (data && data.hasProfile === false) {
-            // New sign up without profile -> Auto-prompt 1-step profile creation
-            if (leftView === "sign-in" || leftView === "sign-up") {
-              setLeftView("add-listing");
+          if (data && data.profileComplete === false) {
+            if (window.location.pathname !== "/profile/setup") {
+              window.location.assign("/profile/setup");
             }
           } else if (leftView === "sign-in" || leftView === "sign-up") {
             setLeftView("explore");
@@ -622,64 +527,9 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
     window.history.replaceState(window.history.state, "", newPath);
   }, [selectedCity, selectedType, selectedStage, selectedSector, selectedRole, selectedVcStage, selectedVcType, query]);
 
-  const filterFetchMounted = useRef(false);
-  const lastListingFilterKey = useRef("");
-  useEffect(() => {
-    if (!filterFetchMounted.current) {
-      filterFetchMounted.current = true;
-      const initialFilters = new URLSearchParams();
-      for (const key of ["city", "type", "stage", "sector", "role", "vc_stage", "vc_type", "q"]) {
-        const value = new URLSearchParams(window.location.search).get(key);
-        if (value) initialFilters.set(key, value);
-      }
-      lastListingFilterKey.current = initialFilters.toString();
-      return;
-    }
-
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const params = buildListingFilterParams({
-          city: selectedCity,
-          type: selectedType,
-          stage: selectedStage,
-          sector: selectedSector,
-          role: selectedRole,
-          vcStage: selectedVcStage,
-          vcType: selectedVcType,
-          query,
-        });
-        if (params.toString() === lastListingFilterKey.current) return;
-        lastListingFilterKey.current = params.toString();
-        setListings([]);
-        await fetchListingPages(params, controller.signal, (items) => {
-          if (!controller.signal.aborted) setListings((current) => mergeListingsById(current, items));
-        });
-      } catch (error) {
-        if (!controller.signal.aborted) console.error("Failed to load filtered listings:", error);
-      }
-    }, 250);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [selectedCity, selectedType, selectedStage, selectedSector, selectedRole, selectedVcStage, selectedVcType, query]);
-
   const loadListings = async () => {
     try {
-      const params = buildListingFilterParams({
-        city: selectedCity,
-        type: selectedType,
-        stage: selectedStage,
-        sector: selectedSector,
-        role: selectedRole,
-        vcStage: selectedVcStage,
-        vcType: selectedVcType,
-        query,
-      });
-      setListings([]);
-      const loadedListings = await fetchListingPages(params);
+      const loadedListings = await fetchListingPages(new URLSearchParams());
       setListings(loadedListings);
     } catch (err) {
       console.error("Failed to load listings:", err);
@@ -1005,13 +855,23 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
   // Fetch listings on mount and check URL slug deep-link
   useEffect(() => {
     async function initData() {
+      const initialUrlParams = new URLSearchParams(window.location.search);
+      const pathParts = window.location.pathname.split("/").filter(Boolean);
+      const authView = initialUrlParams.get("view");
+      if (authView === "sign-in" || authView === "sign-up") {
+        setLeftView(authView);
+      } else if (pathParts.length === 1 && (pathParts[0] === "sign-in" || pathParts[0] === "sign-up")) {
+        setLeftView(pathParts[0]);
+      }
+      if (!isExploreTab) {
+        setLoading(false);
+        return;
+      }
       try {
-        const initialUrlParams = new URLSearchParams(window.location.search);
+        // Load the directory once; all map/search filters operate on this local
+        // result set. Refetching the full paginated directory on every keystroke
+        // made search feel slow and caused repeated large responses.
         const initialFilters = new URLSearchParams();
-        for (const key of ["city", "type", "stage", "sector", "role", "vc_stage", "vc_type", "q"]) {
-          const value = initialUrlParams.get(key);
-          if (value) initialFilters.set(key, value);
-        }
         if (!initialListingsRequest.current) {
           initialListingsRequest.current = fetchListingPages(initialFilters);
         }
@@ -1024,7 +884,7 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
             const urlParams = new URLSearchParams(window.location.search);
             const personQuery = urlParams.get("p");
             const startupQuery = urlParams.get("s");
-            const pathParts = window.location.pathname.split("/").filter(Boolean);
+            const listingIdQuery = urlParams.get("listing");
 
             let targetType = "";
             let targetSlug = "";
@@ -1038,10 +898,6 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
             } else if (pathParts.length === 2 && (pathParts[0] === "p" || pathParts[0] === "s")) {
               targetType = pathParts[0] === "p" ? "person" : "startup";
               targetSlug = pathParts[1];
-            } else if (urlParams.get("view") === "sign-in" || urlParams.get("view") === "sign-up") {
-              setLeftView(urlParams.get("view") as LeftView);
-            } else if (pathParts.length === 1 && (pathParts[0] === "sign-in" || pathParts[0] === "sign-up")) {
-              setLeftView(pathParts[0] as LeftView);
             }
 
             if (targetSlug) {
@@ -1089,6 +945,23 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
                   setProfileLookupError(true);
                 }
               }
+            } else if (listingIdQuery) {
+              const highlighted = listingsData.find((l) => l.id === listingIdQuery);
+              if (highlighted) {
+                setSelected(highlighted);
+                setMobileTab("map");
+                if (map) {
+                  map.flyTo({
+                    center: [highlighted.longitude, highlighted.latitude],
+                    zoom: 13.5,
+                    pitch: 60,
+                    bearing: -10,
+                    duration: 700,
+                  });
+                }
+              } else if (listingsData.length > 0) {
+                setSelected(listingsData[0]);
+              }
             } else if (listingsData.length > 0) {
               setSelected(listingsData[0]);
             }
@@ -1101,25 +974,43 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
       }
     }
     initData();
-  }, [map]);
+  }, [isExploreTab, map]);
 
   // ===== CENTRALIZED NAVIGATION HELPER =====
   // Single source of truth for URL + state transitions.
   // All navigation goes through here — no scattered pushState calls.
+  const baseRoutePath = tab === "home" ? "/" : isExploreTab ? "/explore" : `/${tab}`;
+
   const navigateTo = (view: LeftView, profile?: Listing | null) => {
-    const search = typeof window !== "undefined" ? window.location.search : "";
+    const rawSearch = typeof window !== "undefined" ? window.location.search : "";
+    const cleanParams = new URLSearchParams(rawSearch);
+    cleanParams.delete("view");
+    const cleanSearch = cleanParams.toString() ? `?${cleanParams.toString()}` : "";
+
     if (view === "add-listing") {
+      if (!isExploreTab) {
+        router.push("/explore?view=add-listing");
+        return;
+      }
+      if (!isSignedIn) {
+        navigateTo("sign-in");
+        return;
+      }
+      setMobileTab("feed");
       setMobileDrawerState("collapsed");
-    } else if (view === "studio" || view === "profile" || view === "sign-in" || view === "sign-up" || view === "feed" || view === "spotlight-story") {
+      setLeftView("add-listing");
+      return;
+    } else if (view === "studio" || view === "profile" || view === "sign-in" || view === "sign-up" || view === "feed") {
       setMobileDrawerState("default");
     }
     if (view === "studio" && profile) {
       setActiveProfileForStudio(profile);
       setSelected(profile);
       setLeftView("studio");
+      setMobileTab("feed");
       if (typeof window !== "undefined") {
         const prefix = profile.type === "person" ? "p" : "s";
-        window.history.pushState({ view: "studio", slug: `${prefix}/${profile.slug}` }, "", `/${prefix}/${profile.slug}${search}`);
+        window.history.pushState({ view: "studio", slug: `${prefix}/${profile.slug}` }, "", `/${prefix}/${profile.slug}${cleanSearch}`);
       }
       map?.flyTo({
         center: [profile.longitude, profile.latitude],
@@ -1131,13 +1022,13 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
       setActiveProfileForStudio(null);
       setLeftView(view);
       if (typeof window !== "undefined") {
-        window.history.pushState({ view }, "", `/${view}${search}`);
+        window.history.pushState({ view }, "", `/${view}${cleanSearch}`);
       }
     } else if (view === "explore" || view === "feed") {
       setActiveProfileForStudio(null);
       setLeftView(view);
-      if (typeof window !== "undefined" && window.location.pathname !== "/") {
-        window.history.pushState({ view }, "", `/${search}`);
+      if (typeof window !== "undefined" && (window.location.pathname !== baseRoutePath || rawSearch.includes("view="))) {
+        window.history.pushState({ view }, "", `${baseRoutePath}${cleanSearch}`);
       }
     } else {
       setLeftView(view);
@@ -1304,113 +1195,52 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
     });
   }, [listings, selectedType, selectedStage, selectedSector, selectedRole, selectedVcType, selectedVcStage, selectedCity, query]);
 
-  const renderHeader = (isMobile: boolean) => (
-    <header className={`top-bar ${isMobile ? "mobile-only" : "desktop-only"}`}>
-      <div className="brand-group">
-        <a className="brand" href="#" onClick={(e) => { e.preventDefault(); navigateTo("explore"); }}>
-          {branding.logo_url && !logoLoadFailed ? (
-            <img
-              src={branding.logo_url}
-              alt="The Startup Map"
-              className="header-custom-logo-img"
-              onError={() => setLogoLoadFailed(true)}
-            />
-          ) : (
-            <>
-              <span className="brand-the">THE</span>
-              <span className="brand-startup">STARTUP</span>
-              <span className="brand-map">MAP</span>
-            </>
-          )}
-        </a>
-        <span className="beta-badge">BETA</span>
-      </div>
-
-      <div className="header-actions">
-        {!isClerkLoaded ? (
-          <div style={{ width: "32px", height: "32px", borderRadius: "50%", background: "#eeeef2" }} />
-        ) : !isSignedIn ? (
-          <>
-            <button
-              type="button"
-              className={`signin-btn ${leftView === "sign-in" ? "active" : ""}`}
-              onClick={() => navigateTo("sign-in")}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              className={`signin-btn ${leftView === "sign-up" ? "active" : ""}`}
-              onClick={() => navigateTo("sign-up")}
-            >
-              Sign Up
-            </button>
-          </>
-        ) : (
-          <ProfileAvatarStack
-            userId={clerkUser?.id || ""}
-            userEmail={clerkUser?.primaryEmailAddress?.emailAddress || ""}
-            userInitials={
-              clerkUser?.firstName
-                ? clerkUser.firstName.substring(0, 2).toUpperCase()
-                : clerkUser?.primaryEmailAddress?.emailAddress?.substring(0, 2).toUpperCase() || "US"
-            }
-            userAvatarUrl={clerkUser?.imageUrl}
-            activeListingId={leftView === "studio" ? activeProfileForStudio?.id || null : null}
-            onSelectProfile={(profile) => navigateTo("studio", profile)}
-            onAddNewClick={() => navigateTo("add-listing")}
-          />
-        )}
-      </div>
-    </header>
-  );
-
   return (
-    <main className={`canvas tab-${tab} ${isExploreTab ? "tab-map tab-explore" : ""} drawer-${mobileDrawerState}${isExploreTab && leftView === "studio" ? " map-detail-open" : ""}`}>
+    <main className={`canvas tab-${tab} ${isMapTab ? "tab-map tab-explore" : ""} drawer-${mobileDrawerState}${isExploreTab && leftView === "studio" ? " map-detail-open" : ""}`}>
       {isMounted && <ClerkUserSubscriber onAuthChange={handleAuthChange} />}
-      {renderHeader(true)}
+      {isExploreTab && leftView !== "studio" && leftView !== "add-listing" && (
+        <Tabs
+          value={mobileTab}
+          onValueChange={(value) => setMobileTab(value as "map" | "feed")}
+          className="explore-mobile-bar mobile-only px-3 py-1.5"
+        >
+          <TabsList className="grid w-full grid-cols-2" aria-label="Explore view">
+            <TabsTrigger value="map">Map</TabsTrigger>
+            <TabsTrigger value="feed">
+              {exploreResultCount === null
+                ? "Results"
+                : `Results (${exploreResultCount})`}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )}
       {/* CONTROLS SIDEBAR / FEED CONTENT */}
       <aside className={`controls ${mobileTab === "feed" ? "mobile-visible" : "mobile-hidden"}`}>
-        {renderHeader(false)}
-
-        {tab === "home" && leftView !== "spotlight-story" && (
-          <SpotlightsBar
-            userId={clerkUser?.id || ""}
-            isSignedIn={isSignedIn || false}
-            onRequireAuth={() => navigateTo("sign-in")}
-            onSelectSpotlight={(stories, index) => {
-              setActiveSpotlightsList(stories);
-              setActiveSpotlightIndex(index);
-              navigateTo("spotlight-story");
-            }}
-          />
-        )}
-          <div
-            className="controls-scroll"
-            style={
-              leftView === "spotlight-story"
-                ? { flex: 1, display: "flex", flexDirection: "column", padding: "12px", overflow: "hidden" }
-                : { flex: 1, display: "flex", flexDirection: "column" }
-            }
-          >
+          <div className="controls-scroll" style={{ flex: 1, display: "flex", flexDirection: "column" }}>
             {profileLookupError && (
-              <div role="alert" style={{ margin: 16, padding: 18, border: "1px solid #fed7aa", borderRadius: 12, background: "#fff7ed", color: "#7c2d12" }}>
-                <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>Profile not found</h2>
-                <p style={{ margin: "0 0 12px" }}>This profile link may be invalid or the profile may have been removed.</p>
-                <button type="button" className="submit-form-btn" onClick={() => { setProfileLookupError(false); navigateTo("explore"); }}>Back to map</button>
+              <div className="p-4">
+                <Alert variant="destructive">
+                  <AlertTitle>Profile not found</AlertTitle>
+                  <AlertDescription className="flex flex-col gap-3">
+                    <p>This profile link may be invalid or the profile may have been removed.</p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="w-fit"
+                      onClick={() => {
+                        setProfileLookupError(false);
+                        navigateTo("explore");
+                      }}
+                    >
+                      Back to map
+                    </Button>
+                  </AlertDescription>
+                </Alert>
               </div>
             )}
-            {leftView === "spotlight-story" && activeSpotlightsList.length > 0 && (
-              <InlineSpotlightStoryPlayer
-                spotlights={activeSpotlightsList}
-                currentIndex={activeSpotlightIndex}
-                onClose={() => navigateTo("explore")}
-                onNavigate={(newIdx) => setActiveSpotlightIndex(newIdx)}
-              />
-            )}
-            {isExploreTab && leftView !== "studio" && (
+            {isExploreTab && leftView !== "studio" && leftView !== "add-listing" && (
               <SearchPage
-                listings={listings}
+                listings={filtered}
                 selectedListingId={selected?.id || null}
                 query={query}
                 onQueryChange={setQuery}
@@ -1421,27 +1251,12 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
                   else if (cat === "People") handleTypeSelect("People");
                   else handleTypeSelect("All Types");
                 }}
-                viewMode={tab === "map" ? "map" : "search"}
+                viewMode="explore"
                 onSelectListing={(item) => {
-                  handleSelectListing(item);
-                  map?.flyTo({
-                    center: [item.longitude, item.latitude],
-                    zoom: 13.5,
-                    pitch: 45,
-                    bearing: 0,
-                    duration: 700,
-                  });
-                  if (typeof window !== "undefined" && window.innerWidth < 768) {
-                    setMobileTab("map");
-                  }
-                }}
-                onOpenStudio={(item: Listing) => {
-                  setSelected(item);
-                  setActiveProfileForStudio(item);
                   navigateTo("studio", item);
                 }}
-                mobileTab={mobileTab}
-                onToggleMobileTab={setMobileTab}
+                onAddListingClick={() => navigateTo("add-listing")}
+                onResultCountChange={setExploreResultCount}
               />
             )}
             {tab === "activity" && <ActivityPage userId={clerkUser?.id || ""} isSignedIn={!!isSignedIn} onRequireAuth={() => navigateTo("sign-in")} />}
@@ -1478,10 +1293,10 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
               <DedicatedProfileStudio
                 profile={activeProfileForStudio}
                 canManageProfile={Boolean(clerkUser?.id && clerkUser.id === activeProfileForStudio.owner_id)}
-                canManageArticles={Boolean(clerkUser?.id && clerkUser.id === activeProfileForStudio.owner_id)}
                 onClose={() => navigateTo("explore")}
                 onSelectListingOnMap={(item) => {
                   setSelected(item);
+                  setMobileTab("map");
                   navigateTo("explore");
                   map?.flyTo({
                     center: [item.longitude, item.latitude],
@@ -1506,24 +1321,17 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
                     ? clerkUser.firstName.substring(0, 2).toUpperCase()
                     : clerkUser?.primaryEmailAddress?.emailAddress?.substring(0, 2).toUpperCase() || "US"
                 }
-                onClose={() => navigateTo("explore")}
+                onClose={() => router.push("/")}
                 onAddListingClick={() => navigateTo("add-listing")}
                 onOpenJobs={(listing) => setJobsListing(listing)}
                 onSelectListingOnMap={(item) => {
-                  setSelected(item);
-                  navigateTo("explore");
-                  map?.flyTo({
-                    center: [item.longitude, item.latitude],
-                    zoom: 12.5,
-                    duration: 700,
-                  });
+                  router.push(`/explore?listing=${encodeURIComponent(item.id)}`);
                 }}
               />
             )}
 
             {leftView === "add-listing" && (
               <AddListingForm
-                userId={clerkUser?.id || ""}
                 pickedCoords={pickedCoords}
                 setPickedCoords={setPickedCoords}
                 onCancel={() => {
@@ -1533,7 +1341,6 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
                 onSuccess={(newListing) => {
                   handleAddListingSuccess(newListing);
                   setPickedCoords(null);
-                  navigateTo("explore");
                 }}
               />
             )}
@@ -1544,58 +1351,72 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
       {isExploreTab && <div className={`map-panel ${mobileTab === "map" ? "mobile-visible" : "mobile-hidden"}`}>
         {/* MOBILE FLOATING PIN PREVIEW CARD */}
         {selected && (
-          <div className="mobile-map-selected-card mobile-only">
-            <button
-              type="button"
-              className="mobile-card-close-btn"
-              onClick={() => setSelected(null)}
-              aria-label="Close preview"
-            >
-              ✕
-            </button>
-            <div
-              className="mobile-card-header"
-              onClick={() => {
-                setMobileTab("feed");
-                navigateTo("studio", selected);
-              }}
-            >
-              {selected.logo_url ? (
-                <img src={selected.logo_url} alt={selected.name} className="mobile-card-avatar" />
-              ) : (
-                <div className="mobile-card-avatar-initials" style={{ backgroundColor: selected.color || "#000000" }}>
-                  {selected.initials}
-                </div>
-              )}
-              <div className="mobile-card-info">
-                <div className="mobile-card-title-row">
-                  <h4 className="mobile-card-name">{selected.name}</h4>
-                  {selected.review_state === "verified" && <span className="verified-badge-mini">✓</span>}
-                  <span className="mobile-card-category-badge">{selected.type}</span>
-                </div>
-                <p className="mobile-card-tagline">
-                  {selected.description || `${selected.city || "India"} • ${selected.sector || selected.stage || ""}`}
-                </p>
-              </div>
-            </div>
-            <div className="mobile-card-footer">
+          <Card className="mobile-map-selected-card mobile-only gap-2 py-3">
+            <CardContent className="relative flex flex-col gap-2.5 px-3.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="absolute top-0 right-2 rounded-full"
+                onClick={() => setSelected(null)}
+                aria-label="Close preview"
+              >
+                <X />
+              </Button>
               <button
                 type="button"
-                className="mobile-card-view-btn"
+                className="flex items-center gap-3 pr-7 text-left"
                 onClick={() => {
                   setMobileTab("feed");
                   navigateTo("studio", selected);
                 }}
               >
-                View Profile →
+                <Avatar className="size-10 rounded-lg">
+                  {selected.logo_url ? (
+                    <AvatarImage src={selected.logo_url} alt={selected.name} />
+                  ) : null}
+                  <AvatarFallback
+                    className="rounded-lg font-semibold text-white"
+                    style={{ backgroundColor: selected.color || "#000000" }}
+                  >
+                    {selected.initials}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <h4 className="truncate text-sm font-semibold">{selected.name}</h4>
+                    {selected.review_state === "verified" ? (
+                      <BadgeCheck className="text-primary size-4 shrink-0" aria-label="Verified" />
+                    ) : null}
+                    <Badge variant="secondary" className="text-[10px] capitalize">
+                      {selected.type}
+                    </Badge>
+                  </div>
+                  <p className="text-muted-foreground line-clamp-1 text-xs">
+                    {selected.description || `${selected.city || "India"} · ${selected.sector || selected.stage || ""}`}
+                  </p>
+                </div>
               </button>
-            </div>
-          </div>
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setMobileTab("feed");
+                    navigateTo("studio", selected);
+                  }}
+                >
+                  View Profile
+                  <ArrowRight data-icon="inline-end" />
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         )}
         {/* MOBILE MAP PIN PICKER FLOATING INSTRUCTION BANNER */}
         {leftView === "add-listing" && (
           <div className="mobile-map-pick-banner">
-            <span>{pickedCoords ? "📍 Location pin set!" : "📍 Tap anywhere on map to set pin location"}</span>
+            <span>{pickedCoords ? "Pin location set" : "Tap anywhere on map to position pin"}</span>
             <button
               type="button"
               className="confirm-pin-btn"
@@ -1604,43 +1425,13 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
                 setMobileDrawerState("default");
               }}
             >
-              {pickedCoords ? "Confirm Location ✓" : "Open Form ↑"}
+              {pickedCoords ? "Confirm location" : "Open form"}
             </button>
           </div>
         )}
 
         {/* TOP LEFT SECTION BAR */}
         <div className="map-top-left-controls">
-          {/* INLINE FEED / MAP MODE TOGGLE (MOBILE ONLY) */}
-          <div className="inline-section-mode-toggle mobile-only">
-            <button
-              type="button"
-              className={`mode-toggle-btn ${mobileTab === "feed" ? "active" : ""}`}
-              onClick={() => setMobileTab("feed")}
-              title="Feed View"
-              aria-label="Feed View"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 11a9 9 0 0 1 9 9" />
-                <path d="M4 4a16 16 0 0 1 16 16" />
-                <circle cx="5" cy="19" r="1" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className={`mode-toggle-btn ${mobileTab === "map" ? "active" : ""}`}
-              onClick={() => setMobileTab("map")}
-              title="Map View"
-              aria-label="Map View"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88" fill="currentColor" />
-
-              </svg>
-            </button>
-          </div>
-
           {/* 1. CIRCULAR SEARCH BUTTON */}
           <div className={`circular-search-container ${isSearchOpen || query ? "expanded" : ""}`}>
             <button
@@ -1811,15 +1602,17 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
           )}
 
           {hasActiveFilters && (
-            <button
+            <Button
               type="button"
-              className="reset-filters-chip"
+              variant="outline"
+              size="xs"
+              className="rounded-full"
               onClick={handleResetFilters}
               title="Reset active filters"
             >
-              <span>Reset</span>
-              <span className="reset-x-icon">✕</span>
-            </button>
+              <RotateCcw data-icon="inline-start" />
+              Reset
+            </Button>
           )}
         </div>
 
@@ -1906,11 +1699,26 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
           </div>
         )}
         {isMounted && !map && (
-          <div style={{ position: "absolute", inset: 0, zIndex: 4, display: "flex", alignItems: "center", justifyContent: "center", pointerEvents: "none" }}>
-            <div role={mapError ? "alert" : "status"} style={{ pointerEvents: "auto", background: "rgba(255,255,255,0.96)", padding: "16px 20px", borderRadius: 12, boxShadow: "0 4px 20px rgba(0,0,0,.12)", textAlign: "center", color: "#000000" }}>
-              <p style={{ margin: "0 0 10px", fontWeight: 700 }}>{mapError ? "The map could not load." : "Loading map…"}</p>
-              {mapError && <button type="button" className="submit-form-btn" onClick={() => { setMapError(false); setMap(null); setMapRetryKey((key) => key + 1); }}>Retry map</button>}
-            </div>
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+            <Card role={mapError ? "alert" : "status"} className="pointer-events-auto p-5 text-center">
+              <CardContent className="flex flex-col items-center gap-3 p-0">
+                {!mapError ? <Spinner /> : null}
+                <p className="text-sm font-semibold">{mapError ? "The map could not load." : "Loading map…"}</p>
+                {mapError && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setMapError(false);
+                      setMap(null);
+                      setMapRetryKey((key) => key + 1);
+                    }}
+                  >
+                    Retry map
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
           </div>
         )}
         <p className="map-status">
@@ -1951,194 +1759,80 @@ export default function HomeClient({ initialBranding, initialTab = "home" }: Hom
           if (clerkUser?.id) localStorage.removeItem(`startupmap_feed_onboarding_dismissed_${clerkUser.id}`);
           setUserInterests(interests);
           setUserJoinedCommunities(communities);
+          void fetch("/api/communities/memberships", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ community_ids: communities }),
+          }).then((response) => {
+            if (!response.ok) console.error("Could not save selected communities.");
+          }).catch((error) => console.error("Could not save selected communities:", error));
           setShowFeedOnboarding(false);
           setLeftView("feed");
         }}
       />
 
-      {/* Centered Auth Overlay Modal - Strict DESIGN.md Tokens */}
-      {/* Centered Auth Overlay Modal - Strict DESIGN.md Tokens */}
-      {(leftView === "sign-in" || leftView === "sign-up") && (
-        <div
-          className="auth-modal-backdrop"
-          onClick={() => navigateTo("explore")}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") navigateTo("explore");
-            if (event.key === "Tab") {
-              const dialog = event.currentTarget.querySelector<HTMLElement>('[role="dialog"]');
-              const focusable = dialog ? Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')) : [];
-              if (focusable.length) {
-                const first = focusable[0];
-                const last = focusable[focusable.length - 1];
-                if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-                else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-              }
-            }
-          }}
-        >
-          <div
-            className="auth-modal-card"
-            ref={authDialogRef}
-            tabIndex={-1}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="auth-modal-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Chrome Navigation: Segmented Switcher Pill + Dismiss Button */}
-            <div className="flex items-center justify-between mb-2">
-              <div className="inline-flex items-center p-0.5 bg-[#E3E3E3] rounded-full text-xs font-semibold">
-                <button
-                  type="button"
-                  className={`py-1 px-3.5 rounded-full transition-all duration-100 ${
-                    leftView === "sign-in"
-                      ? "bg-white text-black shadow-xs font-semibold"
-                      : "text-[#757575] hover:text-black font-medium"
-                  }`}
-                  onClick={() => navigateTo("sign-in")}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  className={`py-1 px-3.5 rounded-full transition-all duration-100 ${
-                    leftView === "sign-up"
-                      ? "bg-white text-black shadow-xs font-semibold"
-                      : "text-[#757575] hover:text-black font-medium"
-                  }`}
-                  onClick={() => navigateTo("sign-up")}
-                >
-                  Create Account
-                </button>
+      {/* Centered Auth Overlay Modal */}
+      <Dialog
+        open={leftView === "sign-in" || leftView === "sign-up"}
+        onOpenChange={(open) => {
+          if (!open) navigateTo("explore");
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader className="items-center gap-2 text-center">
+            <Tabs
+              value={leftView === "sign-up" ? "sign-up" : "sign-in"}
+              onValueChange={(value) => navigateTo(value as "sign-in" | "sign-up")}
+              className="w-full pr-6"
+            >
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="sign-in">Sign In</TabsTrigger>
+                <TabsTrigger value="sign-up">Create account</TabsTrigger>
+              </TabsList>
+            </Tabs>
+            {leftView === "sign-in" ? (
+              <SignInHeaderIllustration className="mt-1" />
+            ) : (
+              <SignUpHeaderIllustration className="mt-1" />
+            )}
+            <DialogTitle>
+              {leftView === "sign-in" ? "Welcome back" : "Join The Startup Map"}
+            </DialogTitle>
+            <DialogDescription>
+              {leftView === "sign-in"
+                ? "Enter your email to continue"
+                : "Create your account in seconds"}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="auth-modal-content flex min-h-[300px] flex-col justify-center">
+            {!isMounted || !isClerkLoaded ? (
+              <div className="flex flex-col items-center justify-center gap-3 py-12" aria-live="polite">
+                <Spinner />
+                <span className="text-muted-foreground text-xs font-medium">
+                  Securing session...
+                </span>
               </div>
-
-              <button
-                type="button"
-                className="flex items-center justify-center w-7 h-7 rounded-full bg-[#E3E3E3] hover:bg-[#E3E3E3] text-[#757575] hover:text-black transition-colors text-xs font-semibold"
-                onClick={() => navigateTo("explore")}
-                title="Close"
-                aria-label="Close sign in dialog"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Editorial Greeting */}
-            <div className="mb-2 text-center flex flex-col items-center">
-              {leftView === "sign-in" ? (
-                <SignInHeaderIllustration className="mb-1" />
-              ) : (
-                <SignUpHeaderIllustration className="mb-1" />
-              )}
-              <h2 id="auth-modal-title" className="text-[17px] font-bold tracking-tight text-black">
-                {leftView === "sign-in" ? "Welcome back" : "Join The Startup Map"}
-              </h2>
-              <p className="text-[11.5px] text-[#757575] mt-0.5">
-                {leftView === "sign-in" ? "Enter your email to continue" : "Create your account in seconds"}
-              </p>
-            </div>
-
-            {/* Auth Form Container - Email first, Divider second, OAuth third */}
-            <div className="auth-modal-content">
-              {leftView === "sign-in" ? (
-                <SignIn
-                  routing="hash"
-                  signUpUrl="/sign-up"
-                  forceRedirectUrl="/"
-                  fallbackRedirectUrl="/"
-                  appearance={clerkInlineAppearance}
-                />
-              ) : (
-                <SignUp
-                  routing="hash"
-                  signInUrl="/sign-in"
-                  forceRedirectUrl="/"
-                  fallbackRedirectUrl="/"
-                  appearance={clerkInlineAppearance}
-                />
-              )}
-            </div>
+            ) : leftView === "sign-in" ? (
+              <SignIn
+                routing="hash"
+                signUpUrl="/sign-up"
+                forceRedirectUrl="/"
+                fallbackRedirectUrl="/"
+                appearance={clerkInlineAppearance}
+              />
+            ) : (
+              <SignUp
+                routing="hash"
+                signInUrl="/sign-in"
+                forceRedirectUrl="/profile/setup"
+                fallbackRedirectUrl="/profile/setup"
+                appearance={clerkInlineAppearance}
+              />
+            )}
           </div>
-        </div>
-      )}
-      {/* THUMB-ZONE MOBILE BOTTOM NAVIGATION */}
-      <nav className="mobile-bottom-nav mobile-only" aria-label="Mobile Navigation">
-        <button
-          type="button"
-          className={`mobile-nav-item ${mobileTab === "feed" && leftView !== "add-listing" ? "active" : ""}`}
-          onClick={() => {
-            setMobileTab("feed");
-            if (leftView !== "feed" && leftView !== "explore") {
-              navigateTo("explore");
-            }
-          }}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M4 11a9 9 0 0 1 9 9" />
-            <path d="M4 4a16 16 0 0 1 16 16" />
-            <circle cx="5" cy="19" r="1" />
-          </svg>
-          <span>Feed</span>
-        </button>
-
-        <button
-          type="button"
-          className={`mobile-nav-item ${mobileTab === "map" ? "active" : ""}`}
-          onClick={() => setMobileTab("map")}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="10" />
-            <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88" fill="currentColor" />
-
-          </svg>
-          <span>Explore</span>
-        </button>
-
-        <button
-          type="button"
-          className="mobile-nav-item mobile-nav-action-btn"
-          onClick={() => {
-            if (!isSignedIn) {
-              navigateTo("sign-in");
-            } else {
-              navigateTo("add-listing");
-              setMobileTab("feed");
-            }
-          }}
-          aria-label="Add Listing"
-        >
-          <div className="mobile-action-pill-btn">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </div>
-          <span>Add</span>
-        </button>
-
-        <button
-          type="button"
-          className={`mobile-nav-item ${leftView === "studio" || leftView === "sign-in" || leftView === "sign-up" ? "active" : ""}`}
-          onClick={() => {
-            if (!isSignedIn) {
-              navigateTo("sign-in");
-            } else {
-              navigateTo("studio", activeProfileForStudio || null);
-              setMobileTab("feed");
-            }
-          }}
-        >
-          {isSignedIn && clerkUser?.imageUrl ? (
-            <img src={clerkUser.imageUrl} alt="Profile" className="mobile-nav-avatar" />
-          ) : (
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-              <circle cx="12" cy="7" r="4" />
-            </svg>
-          )}
-          <span>{isSignedIn ? "Profile" : "Sign In"}</span>
-        </button>
-      </nav>
+        </DialogContent>
+      </Dialog>
     </main>
   );
 }

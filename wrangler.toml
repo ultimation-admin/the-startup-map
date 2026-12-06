@@ -7,6 +7,16 @@ compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 directory = ".open-next/assets"
 binding = "ASSETS"
 
+[[d1_databases]]
+binding = "DB"
+database_name = "thestartupmap-db"
+database_id = "c849ec57-3f0b-4ebe-a055-eb2c05106ea4"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "the-startup-map-media"
+
 [observability]
 enabled = true
 
@@ -27,5 +37,13 @@ name = "MEDIA_READ_LIMITER"
 namespace_id = "2026110202"
 
 [ratelimits.simple]
-limit = 45
+limit = 300
+period = 60
+
+[[ratelimits]]
+name = "USER_WRITE_LIMITER"
+namespace_id = "2026111201"
+
+[ratelimits.simple]
+limit = 30
 period = 60

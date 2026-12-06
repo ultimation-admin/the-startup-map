@@ -1,27 +1,88 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  Community,
-  CommunityPost,
-  Listing,
-} from "@/lib/db";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import {
+  ChevronDown,
+  Flag,
+  Heart,
+  ImagePlus,
+  MessageSquare,
+  MoreHorizontal,
+  Plus,
+  Repeat2,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import type { Community, CommunityPost, Listing } from "@/lib/db";
 import { ECOSYSTEM_COMMUNITIES } from "@/lib/db";
 import { rankCommunityFeed } from "@/lib/feedAlgorithm";
 import type { FeedTabMode } from "@/lib/feedAlgorithm";
+import { uploadFileToR2 } from "@/lib/uploadClient";
 import {
-  RepostIcon,
-  ShareSendIcon,
-  MoreHorizontalIcon,
-} from "./Icons";
+  asyncResourceReducer,
+  idleResource,
+} from "@/lib/stateMachines/asyncResource";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import { CommunityFeedSkeleton } from "./Skeletons";
 import { EmptyFeedState } from "./EmptyFeedState";
-
 import { RedditThreadReplies } from "./RedditThreadReplies";
-import { uploadFileToR2 } from "@/lib/uploadClient";
 
 function uniqueById<T extends { id: string }>(items: T[]): T[] {
-  return Array.from(new globalThis.Map(items.map((item) => [item.id, item])).values());
+  return Array.from(
+    new globalThis.Map(items.map((item) => [item.id, item])).values()
+  );
 }
 
 function formatTimeAgo(dateString?: string): string {
@@ -72,15 +133,43 @@ export function CommunityFeed({
   initialFeedTab = "for-you",
   showFeedModeSelector = true,
 }: CommunityFeedProps) {
-  const [posts, setPosts] = useState<CommunityPost[]>([]);
-  const [communities, setCommunities] = useState<Community[]>(ECOSYSTEM_COMMUNITIES);
-  const [loadingPosts, setLoadingPosts] = useState(true);
-  const [feedError, setFeedError] = useState<string | null>(null);
+  const [postsResource, dispatchPosts] = useReducer(
+    asyncResourceReducer<CommunityPost[]>,
+    undefined,
+    idleResource<CommunityPost[]>
+  );
+  const postsRequestId = useRef(0);
+  const postsDataRef = useRef<CommunityPost[] | null>(null);
+  postsDataRef.current = postsResource.data;
+  const posts = useMemo(() => postsResource.data ?? [], [postsResource.data]);
+  const loadingPosts =
+    postsResource.status === "idle" || postsResource.status === "loading";
+  const feedError =
+    postsResource.status === "error" ? postsResource.error : null;
+
+  const setPosts = (
+    next: CommunityPost[] | ((current: CommunityPost[]) => CommunityPost[])
+  ) => {
+    dispatchPosts({
+      type: "update",
+      update: (current) =>
+        typeof next === "function" ? next(current ?? []) : next,
+    });
+  };
+
+  const [communities, setCommunities] = useState<Community[]>(
+    ECOSYSTEM_COMMUNITIES
+  );
   const [selectedCommunityId, setSelectedCommunityId] = useState<string>("all");
   const [joinedCommunities, setJoinedCommunities] = useState<string[]>([]);
   const [showNoProfileModal, setShowNoProfileModal] = useState(false);
   const [showCreateBox, setShowCreateBox] = useState(false);
-  const [userProfileListing, setUserProfileListing] = useState<Listing | null>(null);
+  const [userProfileListing, setUserProfileListing] = useState<Listing | null>(
+    null
+  );
+  const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
     const openComposer = () => {
@@ -89,33 +178,58 @@ export function CommunityFeed({
         return;
       }
       setShowCreateBox(true);
-      window.setTimeout(() => document.querySelector<HTMLTextAreaElement>(".create-post-composer textarea")?.focus(), 0);
+      window.setTimeout(
+        () =>
+          document
+            .querySelector<HTMLTextAreaElement>(".create-post-composer textarea")
+            ?.focus(),
+        0
+      );
     };
     window.addEventListener("startupmap:compose", openComposer);
+    try {
+      if (window.sessionStorage.getItem("startupmap:compose-pending") === "1") {
+        window.sessionStorage.removeItem("startupmap:compose-pending");
+        openComposer();
+      }
+    } catch {
+      // Non-blocking fallback
+    }
     return () => window.removeEventListener("startupmap:compose", openComposer);
   }, [isSignedIn, onRequireAuth]);
 
-  // Repost & Share interactive state
-  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Create post form state
   const [newPostText, setNewPostText] = useState("");
-  const [newPostCommunity, setNewPostCommunity] = useState(ECOSYSTEM_COMMUNITIES[0]?.id || "");
+  const [newPostCommunity, setNewPostCommunity] = useState(
+    ECOSYSTEM_COMMUNITIES[0]?.id || "startups"
+  );
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState("");
   const imagePreviewUrlRef = useRef<string | null>(null);
   const imageFileInputRef = useRef<HTMLInputElement | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
 
-  // Reply state: active post ID being replied to
-  const [activeReplyPostId, setActiveReplyPostId] = useState<string | null>(null);
-  const [loadedRepliesPostIds, setLoadedRepliesPostIds] = useState<Set<string>>(() => new Set());
-  const [replyPageCursors, setReplyPageCursors] = useState<Record<string, string | null>>({});
+  const [activeReplyPostId, setActiveReplyPostId] = useState<string | null>(
+    null
+  );
+  const [loadedRepliesPostIds, setLoadedRepliesPostIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [replyPageCursors, setReplyPageCursors] = useState<
+    Record<string, string | null>
+  >({});
   const [replyHasMore, setReplyHasMore] = useState<Record<string, boolean>>({});
-  const [loadingReplyPostIds, setLoadingReplyPostIds] = useState<Set<string>>(() => new Set());
-  const [replyLoadErrors, setReplyLoadErrors] = useState<Record<string, string>>({});
+  const [loadingReplyPostIds, setLoadingReplyPostIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [replyLoadErrors, setReplyLoadErrors] = useState<
+    Record<string, string>
+  >({});
   const replyRequestsRef = useRef(new Set<string>());
+
+  const [feedTab, setFeedTab] = useState<FeedTabMode>(initialFeedTab);
+  const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
 
   const handleToggleRepost = async (post: CommunityPost) => {
     if (!isSignedIn) {
@@ -125,22 +239,38 @@ export function CommunityFeed({
 
     setActionError(null);
     try {
-      const res = await fetch("/api/posts/" + post.id + "/repost", { method: "POST" });
+      const desiredReposted = !post.reposted_by.includes(userId);
+      const res = await fetch("/api/posts/" + post.id + "/repost", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reposted: desiredReposted }),
+      });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Couldn't update repost.");
-      setPosts((current) => current.map((item) =>
-        item.id === post.id
-          ? {
-              ...item,
-              reposts_count: data.reposts_count,
-              reposted_by: data.reposted
-                ? [...item.reposted_by, userId]
-                : item.reposted_by.filter((id) => id !== userId),
-            }
-          : item
-      ));
+      if (!res.ok) {
+        if (res.status === 403 && data.error === "PROFILE_SETUP_REQUIRED") {
+          setShowNoProfileModal(true);
+        }
+        throw new Error(data.error || "Couldn't update repost.");
+      }
+      setPosts((current) =>
+        current.map((item) =>
+          item.id === post.id
+            ? {
+                ...item,
+                reposts_count: data.reposts_count,
+                reposted_by: data.reposted
+                  ? [...item.reposted_by, userId]
+                  : item.reposted_by.filter((id) => id !== userId),
+              }
+            : item
+        )
+      );
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Couldn't update repost. Try again.");
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Couldn't update repost. Try again."
+      );
     }
   };
 
@@ -150,12 +280,15 @@ export function CommunityFeed({
 
     try {
       if (typeof navigator !== "undefined" && navigator.share) {
-        await navigator.share({ title: post.user_name, text: post.content, url: permalink.toString() });
+        await navigator.share({
+          title: post.user_name,
+          text: post.content,
+          url: permalink.toString(),
+        });
         return;
       }
       await navigator.clipboard.writeText(permalink.toString());
-      setShareFeedback("Post link copied");
-      window.setTimeout(() => setShareFeedback(null), 3000);
+      toast.success("Post link copied");
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       setActionError("Couldn't share this post. Please try again.");
@@ -164,10 +297,12 @@ export function CommunityFeed({
 
   const loadCommunities = async () => {
     try {
-      const res = await fetch('/api/communities');
+      const res = await fetch("/api/communities");
       if (res.ok) {
         const data = await res.json();
-        const list: Community[] = Array.isArray(data) ? data : (data.communities || []);
+        const list: Community[] = Array.isArray(data)
+          ? data
+          : data.communities || [];
         if (list.length > 0) {
           setCommunities(list);
           setNewPostCommunity(list[0].id);
@@ -179,78 +314,123 @@ export function CommunityFeed({
   };
 
   useEffect(() => {
-    loadCommunities();
+    void loadCommunities();
   }, []);
 
   useEffect(() => {
     if (isSignedIn && userId) {
       setUserProfileListing(null);
       const controller = new AbortController();
-      fetch(`/api/listings?owner_id=${encodeURIComponent(userId)}`, { signal: controller.signal })
+      fetch(`/api/listings?owner_id=${encodeURIComponent(userId)}`, {
+        signal: controller.signal,
+      })
         .then((res) => {
           if (!res.ok) throw new Error("Profile could not be loaded.");
           return res.json();
         })
         .then((data) => {
-          const listings: Listing[] = Array.isArray(data) ? data : (data.listings || []);
+          const listings: Listing[] = Array.isArray(data)
+            ? data
+            : data.listings || [];
           if (listings.length > 0) {
             setUserProfileListing(listings[0]);
           }
         })
         .catch((err) => {
-          if (!(err instanceof DOMException && err.name === "AbortError")) console.error("Failed to load profile listing for composer:", err);
+          if (!(err instanceof DOMException && err.name === "AbortError")) {
+            console.error("Failed to load profile listing for composer:", err);
+          }
         });
       return () => controller.abort();
     }
   }, [isSignedIn, userId]);
 
-  useEffect(() => () => {
-    if (imagePreviewUrlRef.current) URL.revokeObjectURL(imagePreviewUrlRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (imagePreviewUrlRef.current) {
+        URL.revokeObjectURL(imagePreviewUrlRef.current);
+      }
+    },
+    []
+  );
 
-  const loadFeed = useCallback(async (isInitial = false, signal?: AbortSignal) => {
-    if (isInitial) setLoadingPosts(true);
-    setFeedError(null);
-    try {
-      const params = new URLSearchParams({ limit: initialFeedTab === "trending" ? "50" : "20" });
-      if (selectedCommunityId !== "all") params.set("community_id", selectedCommunityId);
-      const url = `/api/posts?${params.toString()}`;
-      const res = await fetch(url, { signal });
-      if (!res.ok) throw new Error("Feed could not be loaded.");
-      const data = await res.json();
-      const active = Array.isArray(data) ? data : (data.posts || []);
-      if (signal?.aborted) return;
-      setPosts((current) => {
-        const currentById = new Map(current.map((post) => [post.id, post]));
-        return uniqueById(active.map((post: CommunityPost) => ({
-          ...post,
-          replies: currentById.get(post.id)?.replies || [],
-        })));
-      });
-    } catch (err) {
-      if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
-      console.error(err);
-      setFeedError("We couldn't load the feed.");
-    } finally {
-      if (isInitial && !signal?.aborted) setLoadingPosts(false);
-    }
-  }, [initialFeedTab, selectedCommunityId]);
+  const loadFeed = useCallback(
+    async (signal?: AbortSignal) => {
+      const requestId = ++postsRequestId.current;
+      dispatchPosts({ type: "start", requestId });
+      try {
+        const params = new URLSearchParams({
+          limit: initialFeedTab === "trending" ? "50" : "20",
+        });
+        if (selectedCommunityId !== "all") {
+          params.set("community_id", selectedCommunityId);
+        }
+        const url = `/api/posts?${params.toString()}`;
+        const res = await fetch(url, { signal });
+        if (!res.ok) throw new Error("Feed could not be loaded.");
+        const data = await res.json();
+        const active: CommunityPost[] = Array.isArray(data)
+          ? data
+          : data.posts || [];
+        if (signal?.aborted) return;
+        const current = postsDataRef.current ?? [];
+        const nextPosts = (() => {
+          const currentById = new Map(current.map((post) => [post.id, post]));
+          return uniqueById(
+            active.map((post: CommunityPost) => ({
+              ...post,
+              replies: currentById.get(post.id)?.replies || [],
+            }))
+          );
+        })();
+        dispatchPosts({ type: "success", requestId, data: nextPosts });
+      } catch (err) {
+        if (
+          signal?.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        console.error(err);
+        dispatchPosts({
+          type: "failure",
+          requestId,
+          error: "We couldn't load the feed.",
+        });
+      }
+    },
+    [initialFeedTab, selectedCommunityId]
+  );
 
   useEffect(() => {
-    if (loadingPosts || posts.length === 0 || typeof window === "undefined") return;
-    const hash = window.location.hash;
-    const postId = hash.startsWith("#post-") ? decodeURIComponent(hash.slice(6)) : "";
-    if (postId) document.getElementById("post-" + postId)?.scrollIntoView({ block: "center" });
+    if (loadingPosts || posts.length === 0 || typeof window === "undefined") {
+      return;
+    }
+    const focusPostFromHash = () => {
+      const hash = window.location.hash;
+      const postId = hash.startsWith("#post-")
+        ? decodeURIComponent(hash.slice(6))
+        : "";
+      if (!postId) return;
+      const el = document.getElementById("post-" + postId);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.classList.add("is-highlighted");
+      window.setTimeout(() => el.classList.remove("is-highlighted"), 2600);
+    };
+    focusPostFromHash();
+    window.addEventListener("hashchange", focusPostFromHash);
+    return () => window.removeEventListener("hashchange", focusPostFromHash);
   }, [loadingPosts, posts]);
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadFeed(true, controller.signal);
+    void loadFeed(controller.signal);
     let lastRefresh = Date.now();
     const refreshWhenActive = () => {
       if (document.hidden || Date.now() - lastRefresh < 30000) return;
       lastRefresh = Date.now();
-      void loadFeed(false, controller.signal);
+      void loadFeed(controller.signal);
     };
     window.addEventListener("focus", refreshWhenActive);
     document.addEventListener("visibilitychange", refreshWhenActive);
@@ -270,20 +450,42 @@ export function CommunityFeed({
     try {
       const params = new URLSearchParams({ limit: "50" });
       if (cursor) params.set("cursor", cursor);
-      const response = await fetch(`/api/posts/${encodeURIComponent(postId)}/replies?${params.toString()}`);
+      const response = await fetch(
+        `/api/posts/${encodeURIComponent(postId)}/replies?${params.toString()}`
+      );
       if (!response.ok) throw new Error("Replies could not be loaded.");
       const data = await response.json();
       const incomingReplies = Array.isArray(data.replies) ? data.replies : [];
-      setPosts((current) => current.map((post) => post.id === postId
-        ? { ...post, replies: uniqueById(cursor ? [...(post.replies || []), ...incomingReplies] : incomingReplies) }
-        : post));
+      setPosts((current) =>
+        current.map((post) =>
+          post.id === postId
+            ? {
+                ...post,
+                replies: uniqueById(
+                  cursor
+                    ? [...(post.replies || []), ...incomingReplies]
+                    : incomingReplies
+                ),
+              }
+            : post
+        )
+      );
       setReplyLoadErrors((current) => ({ ...current, [postId]: "" }));
       setLoadedRepliesPostIds((current) => new Set(current).add(postId));
-      setReplyPageCursors((current) => ({ ...current, [postId]: data.next_cursor || null }));
-      setReplyHasMore((current) => ({ ...current, [postId]: Boolean(data.has_more) }));
+      setReplyPageCursors((current) => ({
+        ...current,
+        [postId]: data.next_cursor || null,
+      }));
+      setReplyHasMore((current) => ({
+        ...current,
+        [postId]: Boolean(data.has_more),
+      }));
     } catch (error) {
       console.error("Failed to load post replies:", error);
-      setReplyLoadErrors((current) => ({ ...current, [postId]: "Replies could not be loaded. Try again." }));
+      setReplyLoadErrors((current) => ({
+        ...current,
+        [postId]: "Replies could not be loaded. Try again.",
+      }));
     } finally {
       replyRequestsRef.current.delete(postId);
       setLoadingReplyPostIds((current) => {
@@ -303,7 +505,7 @@ export function CommunityFeed({
     if (!loadedRepliesPostIds.has(postId)) void loadPostReplies(postId);
   };
 
-  const toggleJoinCommunity = (communityId: string) => {
+  const toggleJoinCommunity = async (communityId: string) => {
     if (!isSignedIn) {
       onRequireAuth();
       return;
@@ -313,33 +515,48 @@ export function CommunityFeed({
       : [...joinedCommunities, communityId];
 
     setJoinedCommunities(updated);
-    if (typeof window !== "undefined" && userId) {
-      localStorage.setItem(`startupmap_communities_${userId}`, JSON.stringify(updated));
+    try {
+      if (typeof window !== "undefined" && userId) {
+        localStorage.setItem(
+          `startupmap_communities_${userId}`,
+          JSON.stringify(updated)
+        );
+      }
+      const response = await fetch("/api/communities/memberships", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ community_ids: updated }),
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 403 && data.error === "PROFILE_SETUP_REQUIRED") {
+          setShowNoProfileModal(true);
+        }
+        throw new Error(data.error || "Your communities could not be saved.");
+      }
+    } catch (error) {
+      console.error("Failed to save community memberships:", error);
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : "Your communities could not be saved."
+      );
     }
   };
 
-  const handleDropdownKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
-    const menuItems = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[role^='menuitem']:not(:disabled)"));
-    if (!menuItems.length) return;
-    event.preventDefault();
-    const currentIndex = menuItems.indexOf(document.activeElement as HTMLButtonElement);
-    const targetIndex = event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? menuItems.length - 1
-        : currentIndex < 0
-          ? 0
-          : (currentIndex + (event.key === "ArrowDown" ? 1 : -1) + menuItems.length) % menuItems.length;
-    menuItems[targetIndex]?.focus();
-  };
-
-  // Local File Selection Handler (Zero network calls while editing/changing)
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"].includes(file.type.toLowerCase())) {
+    if (
+      ![
+        "image/jpeg",
+        "image/jpg",
+        "image/png",
+        "image/webp",
+        "image/gif",
+      ].includes(file.type.toLowerCase())
+    ) {
       setActionError("Choose a JPEG, PNG, WebP, or GIF image.");
       e.target.value = "";
       return;
@@ -351,7 +568,9 @@ export function CommunityFeed({
     }
 
     setActionError(null);
-    if (imagePreviewUrlRef.current) URL.revokeObjectURL(imagePreviewUrlRef.current);
+    if (imagePreviewUrlRef.current) {
+      URL.revokeObjectURL(imagePreviewUrlRef.current);
+    }
     setSelectedImageFile(file);
     const previewUrl = URL.createObjectURL(file);
     imagePreviewUrlRef.current = previewUrl;
@@ -359,7 +578,9 @@ export function CommunityFeed({
   };
 
   const handleRemoveImage = () => {
-    if (imagePreviewUrlRef.current) URL.revokeObjectURL(imagePreviewUrlRef.current);
+    if (imagePreviewUrlRef.current) {
+      URL.revokeObjectURL(imagePreviewUrlRef.current);
+    }
     imagePreviewUrlRef.current = null;
     setSelectedImageFile(null);
     setImagePreviewUrl("");
@@ -383,14 +604,17 @@ export function CommunityFeed({
     setIsUploadingImage(true);
     let finalR2ImageUrl = "";
 
-    // Upload file to R2 ONLY upon post submission
     if (selectedImageFile) {
       try {
         const uploadResult = await uploadFileToR2(selectedImageFile, "posts");
         finalR2ImageUrl = uploadResult.url || "";
       } catch (err) {
         console.warn("R2 upload error during post submission:", err);
-        setActionError(err instanceof Error ? err.message : "Image upload failed. Please try again.");
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : "Image upload failed. Please try again."
+        );
         setIsUploadingImage(false);
         return;
       }
@@ -398,7 +622,9 @@ export function CommunityFeed({
       finalR2ImageUrl = imagePreviewUrl;
     }
 
-    const targetCommunity = communities.find((c) => c.id === newPostCommunity) || ECOSYSTEM_COMMUNITIES.find((c) => c.id === newPostCommunity);
+    const targetCommunity =
+      communities.find((c) => c.id === newPostCommunity) ||
+      ECOSYSTEM_COMMUNITIES.find((c) => c.id === newPostCommunity);
 
     const newPostData = {
       community_id: newPostCommunity,
@@ -413,10 +639,10 @@ export function CommunityFeed({
     };
 
     try {
-      const res = await fetch('/api/posts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newPostData)
+      const res = await fetch("/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newPostData),
       });
       if (res.ok) {
         const data = await res.json();
@@ -425,17 +651,22 @@ export function CommunityFeed({
         setSelectedImageFile(null);
         handleRemoveImage();
         setShowCreateBox(false);
+        toast.success("Post published");
       } else {
         const errData = await res.json().catch(() => ({}));
         if (res.status === 403 || errData.error === "NO_PROFILE_CREATED") {
           setShowNoProfileModal(true);
         } else {
-          setActionError(errData.message || errData.error || "Failed to create post.");
+          setActionError(
+            errData.message || errData.error || "Failed to create post."
+          );
         }
       }
     } catch (err) {
       console.error(err);
-      setActionError(err instanceof Error ? err.message : "Failed to create post.");
+      setActionError(
+        err instanceof Error ? err.message : "Failed to create post."
+      );
     } finally {
       setIsUploadingImage(false);
     }
@@ -463,15 +694,33 @@ export function CommunityFeed({
     setPosts(updated);
 
     try {
-      const res = await fetch("/api/posts/" + postId + "/like", { method: "POST" });
-      if (!res.ok) throw new Error("Couldn't update like.");
+      const desiredLiked = !previous
+        .find((post) => post.id === postId)
+        ?.liked_by.includes(userId);
+      const res = await fetch("/api/posts/" + postId + "/like", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ liked: desiredLiked }),
+      });
       const data = await res.json();
-      setPosts((current) => current.map((post) =>
-        post.id === postId ? { ...post, likes_count: data.result.likes_count } : post
-      ));
+      if (!res.ok) {
+        if (res.status === 403 && data.error === "PROFILE_SETUP_REQUIRED") {
+          setShowNoProfileModal(true);
+        }
+        throw new Error(data.error || "Couldn't update like.");
+      }
+      setPosts((current) =>
+        current.map((post) =>
+          post.id === postId
+            ? { ...post, likes_count: data.result.likes_count }
+            : post
+        )
+      );
     } catch (err) {
       setPosts(previous);
-      setActionError(err instanceof Error ? err.message : "Couldn't update like. Try again.");
+      setActionError(
+        err instanceof Error ? err.message : "Couldn't update like. Try again."
+      );
     }
   };
 
@@ -501,54 +750,68 @@ export function CommunityFeed({
 
     try {
       const res = await fetch(`/api/posts/${postId}/replies`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newReplyData)
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(newReplyData),
       });
       if (res.ok) {
         const data = await res.json();
         const createdReply = data.reply || data;
-        setPosts((current) => current.map((p) => {
-          if (p.id === postId) {
-            const currentReplies = p.replies || [];
-            const nextReplies = uniqueById([...currentReplies, createdReply]);
-            return {
-              ...p,
-              replies: nextReplies,
-              replies_count: Math.max((p.replies_count || 0) + 1, nextReplies.length),
-            };
-          }
-          return p;
-        }));
+        setPosts((current) =>
+          current.map((p) => {
+            if (p.id === postId) {
+              const currentReplies = p.replies || [];
+              const nextReplies = uniqueById([...currentReplies, createdReply]);
+              return {
+                ...p,
+                replies: nextReplies,
+                replies_count: Math.max(
+                  (p.replies_count || 0) + 1,
+                  nextReplies.length
+                ),
+              };
+            }
+            return p;
+          })
+        );
         return true;
       } else {
         const errData = await res.json().catch(() => ({}));
-        if (res.status === 403 && errData.error === "NO_PROFILE_CREATED") {
+        if (
+          res.status === 403 &&
+          (errData.error === "NO_PROFILE_CREATED" ||
+            errData.error === "PROFILE_SETUP_REQUIRED")
+        ) {
           setShowNoProfileModal(true);
         } else {
-          setActionError(errData.message || errData.error || "Failed to add reply.");
+          setActionError(
+            errData.message || errData.error || "Failed to add reply."
+          );
         }
         return false;
       }
     } catch (err) {
       console.error(err);
-      setActionError(err instanceof Error ? err.message : "Failed to add reply.");
+      setActionError(
+        err instanceof Error ? err.message : "Failed to add reply."
+      );
       return false;
     }
   };
 
-  const handleDeleteReply = async (postId: string, replyId: string): Promise<boolean> => {
+  const handleDeleteReply = async (
+    postId: string,
+    replyId: string
+  ): Promise<boolean> => {
     if (!isSignedIn) {
       onRequireAuth();
       return false;
     }
-    if (!confirm("Are you sure you want to delete this reply?")) {
-      return false;
-    }
     try {
-      const res = await fetch(`/api/posts/${postId}/replies?replyId=${encodeURIComponent(replyId)}`, {
-        method: "DELETE",
-      });
+      const res = await fetch(
+        `/api/posts/${postId}/replies?replyId=${encodeURIComponent(replyId)}`,
+        { method: "DELETE" }
+      );
       if (res.ok) {
         setPosts((prev) =>
           prev.map((p) => {
@@ -558,7 +821,8 @@ export function CommunityFeed({
               const childrenByParent = new Map<string, string[]>();
               for (const reply of current) {
                 if (!reply.parent_reply_id) continue;
-                const children = childrenByParent.get(reply.parent_reply_id) || [];
+                const children =
+                  childrenByParent.get(reply.parent_reply_id) || [];
                 children.push(reply.id);
                 childrenByParent.set(reply.parent_reply_id, children);
               }
@@ -571,11 +835,16 @@ export function CommunityFeed({
                   pending.push(childId);
                 }
               }
-              const filtered = current.filter((reply) => !removedIds.has(reply.id));
+              const filtered = current.filter(
+                (reply) => !removedIds.has(reply.id)
+              );
               return {
                 ...p,
                 replies: filtered,
-                replies_count: Math.max(0, (p.replies_count || current.length) - removedIds.size),
+                replies_count: Math.max(
+                  0,
+                  (p.replies_count || current.length) - removedIds.size
+                ),
               };
             }
             return p;
@@ -584,22 +853,23 @@ export function CommunityFeed({
         return true;
       } else {
         const errData = await res.json().catch(() => ({}));
-        setActionError(errData.message || errData.error || "Failed to delete reply.");
+        setActionError(
+          errData.message || errData.error || "Failed to delete reply."
+        );
         return false;
       }
     } catch (err) {
       console.error("Failed to delete reply:", err);
-      setActionError(err instanceof Error ? err.message : "Failed to delete reply.");
+      setActionError(
+        err instanceof Error ? err.message : "Failed to delete reply."
+      );
       return false;
     }
   };
 
-  const handleDeletePost = async (postId: string) => {
-    if (!confirm("Are you sure you want to delete this post? This cannot be undone.")) {
-      return;
-    }
-
+  const executeDeletePost = async (postId: string) => {
     setPosts((prev) => prev.filter((p) => p.id !== postId));
+    setConfirmDeletePostId(null);
 
     try {
       const res = await fetch(`/api/posts/${postId}`, {
@@ -609,63 +879,35 @@ export function CommunityFeed({
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setActionError(data.error || "Failed to delete post.");
-        loadFeed();
+        void loadFeed();
+      } else {
+        toast.success("Post deleted");
       }
     } catch (err) {
       console.error("Error deleting post:", err);
       setActionError("Failed to delete post. Please try again.");
-      loadFeed();
+      void loadFeed();
     }
   };
 
-  const [feedTab, setFeedTab] = useState<FeedTabMode>(initialFeedTab);
-  const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
-  const [showForYouDropdown, setShowForYouDropdown] = useState(false);
-  const [showJoinedDropdown, setShowJoinedDropdown] = useState(false);
-  const feedTopNavRef = React.useRef<HTMLDivElement>(null);
-
-  // Close dropdowns when clicking anywhere outside on screen
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (feedTopNavRef.current && !feedTopNavRef.current.contains(event.target as Node)) {
-        setShowForYouDropdown(false);
-        setShowJoinedDropdown(false);
-      }
-    };
-
-    if (typeof window !== "undefined") {
-      document.addEventListener("pointerdown", handleClickOutside);
-    }
-    return () => {
-      if (typeof window !== "undefined") {
-        document.removeEventListener("pointerdown", handleClickOutside);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    const closeMenusOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setShowForYouDropdown(false);
-      setShowJoinedDropdown(false);
-    };
-    document.addEventListener("keydown", closeMenusOnEscape);
-    return () => document.removeEventListener("keydown", closeMenusOnEscape);
-  }, []);
-
   const userInterestsKey = JSON.stringify(userInterests ?? null);
-  const userJoinedCommunitiesKey = JSON.stringify(userJoinedCommunities ?? null);
+  const userJoinedCommunitiesKey = JSON.stringify(
+    userJoinedCommunities ?? null
+  );
 
-  // Sync setup info (interests & joined communities) from localStorage / props
   useEffect(() => {
     if (typeof window !== "undefined" && userId) {
       setJoinedCommunities([]);
       const propInterests = JSON.parse(userInterestsKey) as string[] | null;
-      const propJoinedCommunities = JSON.parse(userJoinedCommunitiesKey) as string[] | null;
+      const propJoinedCommunities = JSON.parse(
+        userJoinedCommunitiesKey
+      ) as string[] | null;
       if (propInterests && propInterests.length > 0) {
         setSelectedInterests(propInterests);
       } else {
-        const savedInterests = localStorage.getItem(`startupmap_interests_${userId}`);
+        const savedInterests = localStorage.getItem(
+          `startupmap_interests_${userId}`
+        );
         if (savedInterests) {
           try {
             const parsed = JSON.parse(savedInterests);
@@ -679,7 +921,9 @@ export function CommunityFeed({
       if (Array.isArray(propJoinedCommunities)) {
         setJoinedCommunities(propJoinedCommunities);
       } else {
-        const savedCommunities = localStorage.getItem(`startupmap_communities_${userId}`);
+        const savedCommunities = localStorage.getItem(
+          `startupmap_communities_${userId}`
+        );
         if (savedCommunities) {
           try {
             const parsed = JSON.parse(savedCommunities);
@@ -693,11 +937,73 @@ export function CommunityFeed({
     }
   }, [userId, userInterestsKey, userJoinedCommunitiesKey]);
 
+  useEffect(() => {
+    if (!isSignedIn || !userId) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch("/api/communities/memberships", {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        let communityIds: string[] = Array.isArray(data.community_ids)
+          ? data.community_ids
+          : [];
+        if (communityIds.length === 0) {
+          let savedIds: string[] = [];
+          try {
+            const saved = JSON.parse(
+              localStorage.getItem(`startupmap_communities_${userId}`) || "[]"
+            );
+            if (Array.isArray(saved)) {
+              savedIds = saved
+                .filter((id): id is string => typeof id === "string")
+                .slice(0, 50);
+            }
+          } catch {}
+          if (savedIds.length) {
+            const syncResponse = await fetch("/api/communities/memberships", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ community_ids: savedIds }),
+              signal: controller.signal,
+            });
+            if (syncResponse.ok) {
+              const synced = await syncResponse.json();
+              communityIds = Array.isArray(synced.community_ids)
+                ? synced.community_ids
+                : savedIds;
+            } else {
+              communityIds = savedIds;
+            }
+          }
+        }
+        if (controller.signal.aborted) return;
+        setJoinedCommunities(communityIds);
+        try {
+          localStorage.setItem(
+            `startupmap_communities_${userId}`,
+            JSON.stringify(communityIds)
+          );
+        } catch {}
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
+          console.error("Failed to load community memberships:", error);
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [isSignedIn, userId]);
+
   const filteredPosts = useMemo(() => {
     let sourcePosts = [...posts];
 
     if (selectedCommunityId !== "all") {
-      sourcePosts = sourcePosts.filter((p) => p.community_id === selectedCommunityId);
+      sourcePosts = sourcePosts.filter(
+        (p) => p.community_id === selectedCommunityId
+      );
     }
 
     return rankCommunityFeed(sourcePosts, feedTab, {
@@ -707,371 +1013,380 @@ export function CommunityFeed({
       joinedCommunities,
       selectedInterests,
     });
-  }, [feedTab, joinedCommunities, posts, selectedCommunityId, selectedInterests, userId, userProfileListing?.city, userProfileListing?.sector]);
+  }, [
+    feedTab,
+    joinedCommunities,
+    posts,
+    selectedCommunityId,
+    selectedInterests,
+    userId,
+    userProfileListing?.city,
+    userProfileListing?.sector,
+  ]);
+
+  const availableCommunities =
+    communities.length > 0 ? communities : ECOSYSTEM_COMMUNITIES;
+  const joinedList = availableCommunities.filter((c) =>
+    joinedCommunities.includes(c.id)
+  );
+  const unjoinedList = availableCommunities.filter(
+    (c) => !joinedCommunities.includes(c.id)
+  );
 
   return (
-    <div className="community-feed-wrapper">
-      {initialFeedTab === "trending" && (
-        <header className="feed-section-heading">
-          <p className="eyebrow">WHAT THE COMMUNITY IS TALKING ABOUT</p>
-          <h1>Trending</h1>
-          <p>Popular conversations across the startup community.</p>
+    <div className="community-feed-wrapper mx-auto flex w-full max-w-2xl flex-col gap-3 px-3 pb-10 sm:px-4">
+      {initialFeedTab === "trending" ? (
+        <header className="flex flex-col gap-1 pt-4">
+          <p className="text-primary text-xs font-semibold tracking-wider uppercase">
+            What the community is talking about
+          </p>
+          <h1 className="text-2xl font-bold">Trending</h1>
+          <p className="text-muted-foreground text-sm">
+            Popular conversations across the startup community.
+          </p>
         </header>
-      )}
-      
-      {/* 1. FIXED STICKY TOP SECTION FOR DISCOVERY TABS */}
-      <div ref={feedTopNavRef} className="feed-top-section-fixed">
-        <div className="feed-top-action-bar">
-          <div className="feed-nav-tabs twitter-nav-tabs">
-            {/* 1. FOR YOU / LATEST TAB (WITH SORTING DROPDOWN) */}
-            {showFeedModeSelector && <>
-            <div className="nav-tab-dropdown-wrap">
-              <button
-                type="button"
-                className={`feed-nav-tab twitter-tab ${feedTab === "for-you" || feedTab === "latest" ? "active" : ""}`}
-                aria-haspopup="menu"
-                aria-expanded={showForYouDropdown}
-                aria-controls="feed-sort-menu"
-                onClick={() => {
-                  if (feedTab !== "for-you" && feedTab !== "latest") {
-                    setFeedTab("for-you");
+      ) : null}
+
+      <div className="bg-background/95 sticky top-0 z-20 flex items-center justify-between gap-2 border-b py-2.5 backdrop-blur">
+        {showFeedModeSelector ? (
+          <div className="flex items-center gap-1.5">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant={
+                    feedTab === "for-you" || feedTab === "latest"
+                      ? "secondary"
+                      : "ghost"
                   }
-                  setShowForYouDropdown((prev) => !prev);
-                  setShowJoinedDropdown(false);
-                }}
-              >
-                <span className="tab-label-text">
-                  <span>{feedTab === "latest" ? "Latest" : "For You"}</span>
-                  <span
-                    className={`feed-chevron-arrow ${showForYouDropdown ? "open" : ""}`}
-                    title="Change Feed Sorting"
-                    aria-hidden="true"
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="m6 9 6 6 6-6" />
-                    </svg>
-                  </span>
-                  {(feedTab === "for-you" || feedTab === "latest") && <span className="twitter-tab-active-indicator" />}
-                </span>
-              </button>
-
-              {showForYouDropdown && (
-                <div id="feed-sort-menu" className="tab-dropdown-menu compact" role="menu" aria-label="Feed order" onKeyDown={handleDropdownKeyDown}>
-                  <button
-                    type="button"
-                    className={`dropdown-item ${feedTab === "for-you" ? "selected" : ""}`}
-                    role="menuitemradio"
-                    aria-checked={feedTab === "for-you"}
-                    onClick={() => {
-                      setFeedTab("for-you");
-                      setShowForYouDropdown(false);
-                    }}
-                  >
-                    <span>For You</span>
-                    {feedTab === "for-you" && <span className="dropdown-selection-state">Selected</span>}
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`dropdown-item ${feedTab === "latest" ? "selected" : ""}`}
-                    role="menuitemradio"
-                    aria-checked={feedTab === "latest"}
-                    onClick={() => {
-                      setFeedTab("latest");
-                      setShowForYouDropdown(false);
-                    }}
-                  >
-                    <span>Latest</span>
-                    {feedTab === "latest" && <span className="dropdown-selection-state">Selected</span>}
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* 2. JOINED TAB (WITH JOIN / EXIT COMMUNITIES DROPDOWN) */}
-            <div className="nav-tab-dropdown-wrap">
-              <button
-                type="button"
-                className={`feed-nav-tab twitter-tab ${feedTab === "joined" ? "active" : ""}`}
-                aria-haspopup="menu"
-                aria-expanded={showJoinedDropdown}
-                aria-controls="joined-community-menu"
-                onClick={() => {
-                  setFeedTab("joined");
-                  setShowForYouDropdown(false);
-                  setShowJoinedDropdown((open) => !open);
-                }}
-              >
-                <span className="tab-label-text">
-                  <span>Joined</span>
-                  {joinedCommunities.length > 0 && (
-                    <span className="joined-count-badge">{joinedCommunities.length}</span>
+                  size="sm"
+                  className={cn(
+                    "rounded-full",
+                    (feedTab === "for-you" || feedTab === "latest") &&
+                      "text-primary"
                   )}
-                  <span
-                    className={`feed-chevron-arrow ${showJoinedDropdown ? "open" : ""}`}
-                    title="Manage Communities"
-                    aria-hidden="true"
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="m6 9 6 6 6-6" />
-                    </svg>
-                  </span>
-                  {feedTab === "joined" && <span className="twitter-tab-active-indicator" />}
-                </span>
-              </button>
+                >
+                  <span>{feedTab === "latest" ? "Latest" : "For You"}</span>
+                  <ChevronDown data-icon="inline-end" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuLabel>Feed order</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={feedTab === "latest" ? "latest" : "for-you"}
+                  onValueChange={(value) => {
+                    setSelectedCommunityId("all");
+                    setFeedTab(value as FeedTabMode);
+                  }}
+                >
+                  <DropdownMenuRadioItem value="for-you">
+                    For You
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="latest">
+                    Latest
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-              {showJoinedDropdown && (
-                <div id="joined-community-menu" className="tab-dropdown-menu" role="menu" aria-label="Communities" onKeyDown={handleDropdownKeyDown}>
-                  {(() => {
-                    const availableList = communities.length > 0 ? communities : ECOSYSTEM_COMMUNITIES;
-                    const joinedList = availableList.filter((c) => joinedCommunities.includes(c.id));
-                    const unjoinedList = availableList.filter((c) => !joinedCommunities.includes(c.id));
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant={feedTab === "joined" ? "secondary" : "ghost"}
+                  size="sm"
+                  className={cn(
+                    "rounded-full",
+                    feedTab === "joined" && "text-primary"
+                  )}
+                >
+                  <span>Joined</span>
+                  {joinedCommunities.length > 0 ? (
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      {joinedCommunities.length}
+                    </Badge>
+                  ) : null}
+                  <ChevronDown data-icon="inline-end" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-64">
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setSelectedCommunityId("all");
+                    setFeedTab("joined");
+                  }}
+                >
+                  All joined communities
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {joinedList.length > 0 ? (
+                  <>
+                    <DropdownMenuLabel>Joined</DropdownMenuLabel>
+                    {joinedList.map((c) => {
+                      const formattedName = c.name.startsWith("/")
+                        ? c.name
+                        : `/${c.name}`;
+                      return (
+                        <div
+                          key={c.id}
+                          className="flex items-center justify-between gap-2 px-2 py-1"
+                        >
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            className="flex-1 justify-start font-medium"
+                            onClick={() => {
+                              setSelectedCommunityId(c.id);
+                              setFeedTab("joined");
+                            }}
+                          >
+                            {formattedName}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="xs"
+                            onClick={() => void toggleJoinCommunity(c.id)}
+                          >
+                            Joined
+                          </Button>
+                        </div>
+                      );
+                    })}
+                    <DropdownMenuSeparator />
+                  </>
+                ) : null}
+                {unjoinedList.length > 0 ? (
+                  <>
+                    <DropdownMenuLabel>Explore communities</DropdownMenuLabel>
+                    {unjoinedList.map((c) => {
+                      const formattedName = c.name.startsWith("/")
+                        ? c.name
+                        : `/${c.name}`;
+                      return (
+                        <div
+                          key={c.id}
+                          className="flex items-center justify-between gap-2 px-2 py-1"
+                        >
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            className="flex-1 justify-start font-medium"
+                            onClick={() => {
+                              setSelectedCommunityId(c.id);
+                              setFeedTab("joined");
+                            }}
+                          >
+                            {formattedName}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            onClick={() => void toggleJoinCommunity(c.id)}
+                          >
+                            + Join
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-                    return (
-                      <>
-                        {joinedList.length > 0 && (
-                          joinedList.map((c) => {
-                            const formattedName = c.name.startsWith("/") ? c.name : `/${c.name}`;
-                            return (
-                              <div key={c.id} className="dropdown-community-row">
-                                <button type="button" className="community-info" role="menuitem" onClick={() => {
-                                  setSelectedCommunityId(c.id);
-                                  setFeedTab("joined");
-                                  setShowJoinedDropdown(false);
-                                }}>
-                                  <b>{formattedName}</b>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="join-toggle-btn joined"
-                                  role="menuitemcheckbox"
-                                  aria-checked="true"
-                                  onClick={() => toggleJoinCommunity(c.id)}
-                                >
-                                  Joined
-                                </button>
-                              </div>
-                            );
-                          })
-                        )}
-
-                        {unjoinedList.length > 0 && (
-                          <>
-                            {joinedList.length > 0 && <div className="dropdown-title">Explore More</div>}
-                            {unjoinedList.map((c) => {
-                              const formattedName = c.name.startsWith("/") ? c.name : `/${c.name}`;
-                              return (
-                                <div key={c.id} className="dropdown-community-row">
-                                  <button type="button" className="community-info" role="menuitem" onClick={() => {
-                                    setSelectedCommunityId(c.id);
-                                    setFeedTab("joined");
-                                    setShowJoinedDropdown(false);
-                                  }}>
-                                    <b>{formattedName}</b>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="join-toggle-btn"
-                                    role="menuitemcheckbox"
-                                    aria-checked="false"
-                                    onClick={() => toggleJoinCommunity(c.id)}
-                                  >
-                                    + Join
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
-            </>}
+            {selectedCommunityId !== "all" ? (
+              <Badge variant="outline" className="gap-1">
+                /{selectedCommunityId}
+                <button
+                  type="button"
+                  onClick={() => setSelectedCommunityId("all")}
+                  aria-label="Clear community filter"
+                  className="hover:text-foreground ml-0.5"
+                >
+                  <X className="size-3" />
+                </button>
+              </Badge>
+            ) : null}
           </div>
+        ) : (
+          <div />
+        )}
 
-          <div className="feed-header-actions-row">
-            <button
-              type="button"
-              className="create-post-btn twitter-create-post-btn"
-              onClick={() => {
-                if (!isSignedIn) {
-                  onRequireAuth();
-                } else {
-                  setShowCreateBox(true);
-                }
-              }}
-            >
-              <span>Post</span>
-            </button>
-          </div>
-        </div>
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => {
+            if (!isSignedIn) {
+              onRequireAuth();
+            } else {
+              setShowCreateBox((open) => !open);
+            }
+          }}
+        >
+          <Plus data-icon="inline-start" />
+          Post
+        </Button>
       </div>
 
-      {(actionError || shareFeedback) && (
-        <div className={`feed-action-feedback ${actionError ? "is-error" : ""}`} role={actionError ? "alert" : "status"}>
-          <span>{actionError || shareFeedback}</span>
-          {actionError && <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss message">Dismiss</button>}
-        </div>
-      )}
+      {actionError ? (
+        <Alert variant="destructive">
+          <AlertDescription className="flex items-center justify-between gap-3">
+            <span>{actionError}</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => setActionError(null)}
+            >
+              Dismiss
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
-      {/* 2. STREAM COMPOSER (INLINE STREAM CARD MATCHING THREADS DESKTOP) */}
       {showCreateBox ? (
-        <form onSubmit={handleCreatePost} className="create-post-composer">
-          <div className="composer-row">
-            <div className="composer-avatar" style={{ background: userProfileListing?.color || "#000000", borderRadius: "50%" }}>
-              {userProfileListing?.logo_url ? (
-                <img src={userProfileListing.logo_url} alt={userProfileListing.name} />
-              ) : userProfileListing?.initials ? (
-                <span>{userProfileListing.initials}</span>
-              ) : userAvatar ? (
-                <img src={userAvatar} alt={userName} />
-              ) : (
-                <span>{(userName || "FO").substring(0, 2).toUpperCase()}</span>
-              )}
-            </div>
+        <Card className="create-post-composer py-4">
+          <CardContent className="px-4">
+            <form onSubmit={handleCreatePost} className="flex gap-3">
+              <Avatar className="size-10 shrink-0">
+                {userProfileListing?.logo_url ? (
+                  <AvatarImage
+                    src={userProfileListing.logo_url}
+                    alt={userProfileListing.name}
+                  />
+                ) : userAvatar ? (
+                  <AvatarImage src={userAvatar} alt={userName} />
+                ) : null}
+                <AvatarFallback className="bg-foreground text-background text-xs font-bold">
+                  {userProfileListing?.initials ||
+                    (userName || "FO").substring(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
 
-            <div className="composer-body">
-              <div className="composer-header-title">
-                <span className="post-at-text">Posting to</span>
-                <div className="composer-community-pill">
-                  <select
+              <div className="flex min-w-0 flex-1 flex-col gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-muted-foreground font-medium">
+                    Posting to
+                  </span>
+                  <Select
                     value={newPostCommunity}
-                    onChange={(e) => setNewPostCommunity(e.target.value)}
-                    className="community-select-compact"
+                    onValueChange={setNewPostCommunity}
+                    disabled={isUploadingImage}
                   >
-                    {communities.length > 0 ? (
-                      communities.map((c) => {
-                        const formattedName = c.name.startsWith("/") ? c.name : `/${c.name}`;
-                        return (
-                          <option key={c.id} value={c.id}>
-                            {formattedName}
-                          </option>
-                        );
-                      })
-                    ) : (
-                      <option value="startups">/startups</option>
-                    )}
-                  </select>
+                    <SelectTrigger size="sm" className="h-7 rounded-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {communities.length > 0 ? (
+                          communities.map((c) => (
+                            <SelectItem key={c.id} value={c.id}>
+                              {c.name.startsWith("/") ? c.name : `/${c.name}`}
+                            </SelectItem>
+                          ))
+                        ) : (
+                          <SelectItem value="startups">/startups</SelectItem>
+                        )}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
                 </div>
-              </div>
 
-              <textarea
-                required
-                autoFocus
-                rows={3}
-                maxLength={500}
-                disabled={isUploadingImage}
-                aria-label="Write your post"
-                placeholder="What's happening in your startup journey?"
-                value={newPostText}
-                onChange={(e) => setNewPostText(e.target.value)}
-                className="composer-textarea"
-              />
+                <Textarea
+                  required
+                  autoFocus
+                  rows={3}
+                  maxLength={500}
+                  disabled={isUploadingImage}
+                  aria-label="Write your post"
+                  placeholder="What's happening in your startup journey?"
+                  value={newPostText}
+                  onChange={(e) => setNewPostText(e.target.value)}
+                />
 
-              {imagePreviewUrl && (
-                <div className="composer-image-preview-wrap">
-                  <img src={imagePreviewUrl} alt="Attachment" className="composer-image-preview" />
-                  <button type="button" className="remove-composer-img-btn" disabled={isUploadingImage} onClick={handleRemoveImage}>
-                    ✕
-                  </button>
-                </div>
-              )}
+                {imagePreviewUrl ? (
+                  <div className="border-border relative w-fit overflow-hidden rounded-xl border">
+                    <img
+                      src={imagePreviewUrl}
+                      alt="Attachment"
+                      className="max-h-64 w-auto object-cover"
+                    />
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="secondary"
+                      className="absolute top-2 right-2 rounded-full"
+                      disabled={isUploadingImage}
+                      onClick={handleRemoveImage}
+                      aria-label="Remove attached photo"
+                    >
+                      <X />
+                    </Button>
+                  </div>
+                ) : null}
 
-              <div className="composer-footer">
-                <div className="composer-tools">
-                  <label
-                    className={`composer-tool-icon-btn ${imagePreviewUrl ? "active" : ""}`}
-                    title={
-                      isUploadingImage
-                        ? "Uploading photo..."
-                        : imagePreviewUrl
-                        ? "Photo Attached (Click to change)"
-                        : "Add Photo"
-                    }
-                    aria-label={imagePreviewUrl ? "Change attached photo" : "Add a photo"}
-                  >
-                    <span className="composer-photo-label">Photo</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isUploadingImage}
+                      onClick={() => imageFileInputRef.current?.click()}
+                    >
+                      <ImagePlus data-icon="inline-start" />
+                      {imagePreviewUrl ? "Change photo" : "Photo"}
+                    </Button>
                     <input
                       ref={imageFileInputRef}
                       type="file"
                       accept="image/jpeg,image/png,image/webp,image/gif"
                       disabled={isUploadingImage}
                       onChange={handleImageSelect}
-                      className="composer-file-input"
+                      className="hidden"
+                      aria-label="Attach photo"
                     />
-                  </label>
-                </div>
+                  </div>
 
-                <div className="composer-submit-group">
-                  <span className="composer-char-count">{500 - newPostText.length}</span>
-                  <button
-                    type="button"
-                    className="composer-discard-btn"
-                    disabled={isUploadingImage}
-                    onClick={() => {
-                      setNewPostText("");
-                      handleRemoveImage();
-                      setShowCreateBox(false);
-                    }}
-                  >
-                    Discard
-                  </button>
-                  <button type="submit" className="composer-post-btn" disabled={isUploadingImage || !newPostText.trim()}>
-                    {isUploadingImage ? "Posting..." : "Post"}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <span className="text-muted-foreground text-xs">
+                      {500 - newPostText.length}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={isUploadingImage}
+                      onClick={() => {
+                        setNewPostText("");
+                        handleRemoveImage();
+                        setShowCreateBox(false);
+                      }}
+                    >
+                      Discard
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={isUploadingImage || !newPostText.trim()}
+                    >
+                      {isUploadingImage ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
+                      {isUploadingImage ? "Posting..." : "Post"}
+                    </Button>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
-        </form>
-      ) : (
-        <div
-          className="stream-composer-collapsed threads-composer-bar"
-          onClick={() => {
-            if (!isSignedIn) {
-              onRequireAuth();
-            } else {
-              setShowCreateBox(true);
-            }
-          }}
-        >
-          <div className="stream-composer-avatar" style={{ background: userProfileListing?.color || "#000000", borderRadius: "50%" }}>
-            {userProfileListing?.logo_url ? (
-              <img src={userProfileListing.logo_url} alt={userProfileListing.name} />
-            ) : userProfileListing?.initials ? (
-              <span>{userProfileListing.initials}</span>
-            ) : userAvatar ? (
-              <img src={userAvatar} alt={userName} />
-            ) : (
-              <span>{(userName || "FO").substring(0, 2).toUpperCase()}</span>
-            )}
-          </div>
-          <div className="stream-composer-input-pill">
-            <span>What&apos;s happening in your startup journey?</span>
-          </div>
-          <button
-            type="button"
-            className="stream-composer-post-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (!isSignedIn) {
-                onRequireAuth();
-              } else {
-                setShowCreateBox(true);
-              }
-            }}
-          >
-            Post
-          </button>
-        </div>
-      )}
+            </form>
+          </CardContent>
+        </Card>
+      ) : null}
 
-
-      {/* POSTS FEED */}
-      <div className="posts-feed">
+      <div className="community-post-list">
         {loadingPosts ? (
           <CommunityFeedSkeleton count={3} />
         ) : feedError ? (
@@ -1079,7 +1394,7 @@ export function CommunityFeed({
             title="Feed unavailable"
             description={feedError}
             actionLabel="Retry"
-            onAction={() => loadFeed(true)}
+            onAction={() => void loadFeed()}
           />
         ) : filteredPosts.length === 0 ? (
           <EmptyFeedState
@@ -1125,204 +1440,323 @@ export function CommunityFeed({
             const isReplying = activeReplyPostId === post.id;
             const isReposted = post.reposted_by.includes(userId);
 
-            const authorHandle = (
+            const authorHandle =
               post.user_name.startsWith("p/") || post.user_name.startsWith("s/")
                 ? post.user_name
-                : post.user_name.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/(^_|-$)/g, "")
-            );
+                : post.user_name
+                    .toLowerCase()
+                    .replace(/[^a-z0-9_]+/g, "_")
+                    .replace(/(^_|-$)/g, "");
             const categoryName = post.community_name.startsWith("/")
               ? post.community_name.slice(1)
               : post.community_name;
 
             const timeAgoText = formatTimeAgo(post.created_at);
+            const repliesCount = Math.max(
+              post.replies_count || 0,
+              post.replies?.length || 0
+            );
 
             return (
-              <div id={"post-" + post.id} key={post.id} className="tweet-card threads-post-card">
-                {/* TOP ROW: AVATAR LEFT + MAIN CONTENT RIGHT */}
-                <div className="post-card-top-row">
-                  {/* LEFT: AVATAR */}
-                  <div className="post-avatar-col">
-                    <div className="post-avatar-wrapper">
-                      {post.user_avatar ? (
-                        <img src={post.user_avatar} alt={post.user_name} className="post-avatar-img" />
-                      ) : (
-                        <div className="post-avatar-initials">{post.user_initials}</div>
-                      )}
+              <Card
+                id={"post-" + post.id}
+                key={post.id}
+                className="threads-post-card"
+              >
+                <CardContent className="threads-post-content">
+                  <div className="post-card-top-row">
+                    <div className="post-avatar-col">
+                      <Avatar className="post-avatar-wrapper">
+                        {post.user_avatar ? (
+                          <AvatarImage
+                            src={post.user_avatar}
+                            alt={post.user_name}
+                            className="post-avatar-img"
+                          />
+                        ) : null}
+                        <AvatarFallback className="post-avatar-initials">
+                          {post.user_initials}
+                        </AvatarFallback>
+                      </Avatar>
+                      {isReplying ? (
+                        <div
+                          className="bg-border mt-2 w-px flex-1"
+                          aria-hidden="true"
+                        />
+                      ) : null}
                     </div>
-                    {isReplying && <div className="main-post-thread-line" title="Thread connection line" />}
-                  </div>
 
-                  {/* RIGHT: ALL CONTENT */}
-                  <div className="post-main-col">
-                    {/* HEADER BLOCK */}
-                    <div className="post-header-block">
-                      <div className="post-header-lines">
+                    <div className="post-main-col">
+                      <div className="post-header-block">
                         <div className="post-header-line1">
-                          <button
+                          <Button
                             type="button"
+                            variant="link"
+                            size="xs"
                             className="author-handle-btn"
                             onClick={() => onSelectAuthorHandle?.(authorHandle)}
                           >
                             {authorHandle}
-                          </button>
-                          <span className="post-header-chevron" aria-hidden="true">{"\u203a"}</span>
-                          <span className="post-category-tag">{categoryName}</span>
-                          <span className="post-timestamp-inline">{timeAgoText}</span>
+                          </Button>
+                          <span className="post-header-chevron" aria-hidden="true">›</span>
+                          <Badge variant="secondary" className="post-category-tag">
+                            {categoryName}
+                          </Badge>
+                          {timeAgoText ? (
+                            <span className="post-timestamp-inline">
+                              {timeAgoText}
+                            </span>
+                          ) : null}
                         </div>
-                      </div>
-                      {userId && post.user_id === userId ? (
-                        <button
-                          type="button"
-                          className="post-delete-btn"
-                          title="Delete post"
-                          onClick={() => handleDeletePost(post.id)}
-                        >
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#000000" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="3 6 5 6 21 6" />
-                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                            <line x1="10" y1="11" x2="10" y2="17" />
-                            <line x1="14" y1="11" x2="14" y2="17" />
-                          </svg>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="post-more-btn"
-                          title="Options"
-                          onClick={() => {
-                            if (!isSignedIn) {
-                              onRequireAuth();
-                            } else {
-                              alert("Thank you for reporting. Our moderation team will review this post within 24 hours.");
-                            }
-                          }}
-                        >
-                          <MoreHorizontalIcon size={18} />
-                        </button>
-                      )}
-                    </div>
 
-                    {/* POST COPY */}
-                    <p className="post-text-body">{post.content}</p>
-
-                    {/* MEDIA */}
-                    {post.image_url && (
-                      <div className="post-media-container">
-                        <img src={post.image_url} alt="Attachment" className="post-media-image" />
-                      </div>
-                    )}
-
-                    {/* ACTION BAR */}
-                    <div className="post-actions-bar">
-                      <button
-                        type="button"
-                        className={`post-action-btn like-action ${isLiked ? "liked" : ""}`}
-                        onClick={() => handleToggleLike(post.id)}
-                        title="Like"
-                        aria-label="Like"
-                      >
-                        <svg viewBox="0 0 24 24" className="action-icon" fill={isLiked ? "#000000" : "none"} stroke={isLiked ? "#000000" : "currentColor"} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-                        </svg>
-                        {post.likes_count > 0 && <span className="action-count">{post.likes_count}</span>}
-                      </button>
-
-                      <button
-                        type="button"
-                        className={`post-action-btn comment-action ${isReplying ? "active" : ""}`}
-                        onClick={() => handleToggleReplySection(post.id, isReplying)}
-                        title="Comment"
-                        aria-label="Comment"
-                      >
-                        <svg viewBox="0 0 24 24" className="action-icon" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-                        </svg>
-                        {Math.max(post.replies_count || 0, post.replies?.length || 0) > 0 && (
-                          <span className="action-count">{Math.max(post.replies_count || 0, post.replies?.length || 0)}</span>
+                        {userId && post.user_id === userId ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            className="post-delete-btn"
+                            title="Delete post"
+                            aria-label="Delete post"
+                            onClick={() => setConfirmDeletePostId(post.id)}
+                          >
+                            <Trash2 />
+                          </Button>
+                        ) : (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                className="post-more-btn"
+                                title="Options"
+                                aria-label="Post options"
+                              >
+                                <MoreHorizontal />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  if (!isSignedIn) {
+                                    onRequireAuth();
+                                  } else {
+                                    toast.success(
+                                      "Thank you for reporting. Our team will review this post."
+                                    );
+                                  }
+                                }}
+                              >
+                                <Flag />
+                                Report post
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         )}
-                      </button>
+                      </div>
 
-                      <button
-                        type="button"
-                        className={`post-action-btn repost-action ${isReposted ? "reposted" : ""}`}
-                        onClick={() => handleToggleRepost(post)}
-                        title={isReposted ? "Undo repost" : "Repost"}
-                        aria-label={isReposted ? "Undo repost" : "Repost"}
-                        style={{ color: isReposted ? "#757575" : "inherit" }}
-                      >
-                        <RepostIcon size={19} className="action-icon" />
-                        {post.reposts_count > 0 && <span className="action-count">{post.reposts_count}</span>}
-                      </button>
+                      <p className="post-text-body">
+                        {post.content}
+                      </p>
 
-                      <button
-                        type="button"
-                        className="post-action-btn share-action"
-                        onClick={() => handleSharePost(post)}
-                        title="Share post"
-                        aria-label="Share post"
-                      >
-                        <ShareSendIcon size={19} className="action-icon" />
-                      </button>
+                      {post.image_url ? (
+                        <div className="post-media-container">
+                          <img
+                            src={post.image_url}
+                            alt="Attachment"
+                            loading="lazy"
+                            decoding="async"
+                            className="post-media-image"
+                          />
+                        </div>
+                      ) : null}
+
+                      <div className="post-actions-bar">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => void handleToggleLike(post.id)}
+                          title={isLiked ? "Unlike post" : "Like post"}
+                          aria-label={isLiked ? "Unlike post" : "Like post"}
+                          aria-pressed={isLiked}
+                          className={cn(
+                            "post-action-btn like-action",
+                            isLiked && "text-primary"
+                          )}
+                        >
+                          <Heart className={cn("action-icon", isLiked && "fill-primary")} />
+                          {post.likes_count > 0 ? (
+                            <span className="action-count">{post.likes_count}</span>
+                          ) : null}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() =>
+                            handleToggleReplySection(post.id, isReplying)
+                          }
+                          title={isReplying ? "Hide replies" : "View replies"}
+                          aria-label={
+                            isReplying
+                              ? "Hide replies"
+                              : `View replies${repliesCount ? `, ${repliesCount}` : ""}`
+                          }
+                          aria-expanded={isReplying}
+                          aria-controls={`post-replies-${post.id}`}
+                          className={cn(
+                            "post-action-btn comment-action",
+                            isReplying && "text-foreground bg-accent"
+                          )}
+                        >
+                          <MessageSquare className="action-icon" />
+                          {repliesCount > 0 ? (
+                            <span className="action-count">{repliesCount}</span>
+                          ) : null}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => void handleToggleRepost(post)}
+                          title={isReposted ? "Undo repost" : "Repost"}
+                          aria-label={isReposted ? "Undo repost" : "Repost"}
+                          aria-pressed={isReposted}
+                          className={cn(
+                            "post-action-btn repost-action",
+                            isReposted && "text-primary"
+                          )}
+                        >
+                          <Repeat2 className="action-icon" />
+                          {post.reposts_count > 0 ? (
+                            <span className="action-count">
+                              {post.reposts_count}
+                            </span>
+                          ) : null}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          className="post-action-btn share-action"
+                          onClick={() => void handleSharePost(post)}
+                          title="Share post"
+                          aria-label="Share post"
+                        >
+                          <Send className="action-icon" />
+                        </Button>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {/* REPLIES SECTION (PRIMARY REPLIES ALIGNED WITH POST AVATAR COLUMN!) */}
-                {isReplying && (
-                  <RedditThreadReplies
-                    post={post}
-                    isSignedIn={isSignedIn}
-                    userId={userId}
-                    userName={userName}
-                    userAvatar={userAvatar}
-                    userProfileListing={userProfileListing}
-                    onRequireAuth={onRequireAuth}
-                    onSelectAuthorHandle={onSelectAuthorHandle}
-                    onAddReply={handleAddReply}
-                    onDeleteReply={handleDeleteReply}
-                    isLoadingReplies={loadingReplyPostIds.has(post.id)}
-                    replyLoadError={replyLoadErrors[post.id]}
-                    onRetryLoadReplies={() => void loadPostReplies(post.id, replyPageCursors[post.id])}
-                    hasMoreReplies={Boolean(replyHasMore[post.id])}
-                    onLoadMoreReplies={() => void loadPostReplies(post.id, replyPageCursors[post.id])}
-                  />
-                )}
-              </div>
+                  {isReplying ? (
+                    <div
+                      id={`post-replies-${post.id}`}
+                      className="post-replies-wrap"
+                    >
+                      <RedditThreadReplies
+                        post={post}
+                        isSignedIn={isSignedIn}
+                        userId={userId}
+                        userName={userName}
+                        userAvatar={userAvatar}
+                        userProfileListing={userProfileListing}
+                        onRequireAuth={onRequireAuth}
+                        onSelectAuthorHandle={onSelectAuthorHandle}
+                        onAddReply={handleAddReply}
+                        onDeleteReply={handleDeleteReply}
+                        isLoadingReplies={loadingReplyPostIds.has(post.id)}
+                        replyLoadError={replyLoadErrors[post.id]}
+                        onRetryLoadReplies={() =>
+                          void loadPostReplies(
+                            post.id,
+                            replyPageCursors[post.id]
+                          )
+                        }
+                        hasMoreReplies={Boolean(replyHasMore[post.id])}
+                        onLoadMoreReplies={() =>
+                          void loadPostReplies(
+                            post.id,
+                            replyPageCursors[post.id]
+                          )
+                        }
+                      />
+                    </div>
+                  ) : null}
+                </CardContent>
+              </Card>
             );
           })
         )}
       </div>
 
-      {/* NO PROFILE REQUIRED MODAL */}
-      {showNoProfileModal && (
-        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" }}>
-          <div style={{ background: "#ffffff", borderRadius: "16px", padding: "28px 24px", maxWidth: "420px", width: "100%", textAlign: "center", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1)" }}>
-            <h3 style={{ margin: "0 0 8px 0", fontSize: "20px", fontWeight: 800, color: "#000000" }}>Map Profile Required</h3>
-            <p style={{ color: "#4b5563", fontSize: "14px", lineHeight: "1.5", margin: "0 0 24px 0" }}>
-              To post, reply, or interact in the community, you need to create your official map profile (either as <b>p/YourName</b> or <b>s/StartupName</b>) pinned on the map!
-            </p>
-            <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
-              <button
-                type="button"
-                onClick={() => setShowNoProfileModal(false)}
-                style={{ padding: "10px 18px", borderRadius: "10px", border: "none", background: "#eeeef2", color: "#374151", fontWeight: 600, cursor: "pointer", fontSize: "14px" }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowNoProfileModal(false);
-                  onOpenAddListing?.();
-                }}
-                style={{ padding: "10px 18px", borderRadius: "10px", border: "none", background: "#000000", color: "#ffffff", fontWeight: 700, cursor: "pointer", fontSize: "14px" }}
-              >
-                + Create Map Profile
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Dialog open={showNoProfileModal} onOpenChange={setShowNoProfileModal}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Map Profile Required</DialogTitle>
+            <DialogDescription>
+              To post, reply, or interact in the community, you need to create
+              your official map profile (either as{" "}
+              <span className="font-semibold">p/YourName</span> or{" "}
+              <span className="font-semibold">s/StartupName</span>) pinned on
+              the map.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowNoProfileModal(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setShowNoProfileModal(false);
+                onOpenAddListing?.();
+              }}
+            >
+              <Plus data-icon="inline-start" />
+              Create Map Profile
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog
+        open={Boolean(confirmDeletePostId)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeletePostId(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete post?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Are you sure you want to delete this post? This action cannot be
+              undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (confirmDeletePostId) {
+                  void executeDeletePost(confirmDeletePostId);
+                }
+              }}
+            >
+              Delete post
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

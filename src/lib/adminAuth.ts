@@ -1,83 +1,25 @@
 import { NextRequest } from "next/server";
-import { auth, currentUser, createClerkClient } from "@clerk/nextjs/server";
-import { isAdminUser, fetchUserProfile } from "./db";
+import { auth, currentUser } from "@clerk/nextjs/server";
+import { isAdminUser } from "./db";
 
 export const STRICT_ADMIN_EMAIL = "ultimation.teams@gmail.com";
 
-export async function isAuthorizedAdmin(req: NextRequest): Promise<boolean> {
+export async function isAuthorizedAdmin(req?: NextRequest): Promise<boolean> {
+  // Keep the request argument for existing route call sites; Clerk auth is
+  // resolved from the server request context rather than caller-controlled data.
+  void req;
   try {
-    const authObj = await auth();
-    const userId = authObj?.userId;
+    const { userId } = await auth();
 
     if (userId) {
-      const emailCandidates: string[] = [];
-
-      // 1. JWT Claims from auth()
-      const claims = authObj.sessionClaims as any;
-      if (claims) {
-        if (claims.email) emailCandidates.push(String(claims.email));
-        if (claims.primary_email) emailCandidates.push(String(claims.primary_email));
-        if (claims.email_address) emailCandidates.push(String(claims.email_address));
-        if (claims.user_email) emailCandidates.push(String(claims.user_email));
-      }
-
-      // 2. currentUser() from Clerk SDK
-      try {
-        const user = await currentUser();
-        if (user) {
-          if (user.primaryEmailAddress?.emailAddress) {
-            emailCandidates.push(user.primaryEmailAddress.emailAddress);
-          }
-          (user.emailAddresses || []).forEach((e) => {
-            if (e?.emailAddress) emailCandidates.push(e.emailAddress);
-          });
-        }
-      } catch (err) {
-        console.warn("isAuthorizedAdmin currentUser warning:", err);
-      }
-
-      // 3. Direct clerkClient REST API lookup
-      if (emailCandidates.length === 0 && process.env.CLERK_SECRET_KEY) {
-        try {
-          const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
-          const user = await clerk.users.getUser(userId);
-          if (user) {
-            (user.emailAddresses || []).forEach((e) => {
-              if (e?.emailAddress) emailCandidates.push(e.emailAddress);
-            });
-          }
-        } catch (err) {
-          console.warn("isAuthorizedAdmin clerkClient warning:", err);
-        }
-      }
-
-      // 4. D1 User Profile lookup
-      try {
-        const profile = await fetchUserProfile(userId);
-        if (profile?.email) {
-          emailCandidates.push(profile.email);
-        }
-      } catch (err) {
-        console.warn("isAuthorizedAdmin fetchUserProfile warning:", err);
-      }
-
-      // Normalize all emails collected
-      const normalizedEmails = emailCandidates
-        .map((e) => e.toLowerCase().trim())
-        .filter(Boolean);
-
+      const user = await currentUser().catch(() => null);
+      const primaryEmail = user?.primaryEmailAddress;
+      const email = primaryEmail?.emailAddress?.toLowerCase().trim() || "";
+      const isVerified = primaryEmail?.verification?.status === "verified";
       const envAdminEmail = (process.env.ADMIN_EMAIL || "").toLowerCase().trim();
-
-      // Strictly check if ultimation.teams@gmail.com (or env ADMIN_EMAIL) is matched
-      const isAuthorized = normalizedEmails.some(
-        (email) => email === STRICT_ADMIN_EMAIL || (envAdminEmail && email === envAdminEmail)
-      );
-
-      if (isAuthorized) {
-        return true;
-      }
-
-      // Fallback check against DB profile role
+      if (isVerified && (email === STRICT_ADMIN_EMAIL || (envAdminEmail && email === envAdminEmail))) return true;
+      // Keep database-assigned admin roles usable if Clerk's profile lookup is
+      // temporarily unavailable, but never infer privilege from profile email.
       if (await isAdminUser(userId)) {
         return true;
       }

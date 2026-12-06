@@ -8,12 +8,12 @@ export default function SSOCallbackPage() {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        background: "#f0eee6",
+        background: "#ffffff",
       }}
     >
       <AuthenticateWithRedirectCallback
-        continueSignUpUrl="/"
-        signUpForceRedirectUrl="/"
+        continueSignUpUrl="/profile/setup"
+        signUpForceRedirectUrl="/profile/setup"
         signInForceRedirectUrl="/"
       />
     </div>

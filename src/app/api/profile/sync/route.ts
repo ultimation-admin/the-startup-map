@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth, currentUser } from "@clerk/nextjs/server";
-import { upsertUserProfile, fetchUserListings, createListing } from "@/lib/db";
+import { upsertUserProfile } from "@/lib/db";
+import { rateLimitRequest } from "@/lib/requestRateLimit";
+import { isAccountProfileReady } from "@/lib/profileReadiness";
 
 export async function POST(req: NextRequest) {
   try {
@@ -8,6 +10,8 @@ export async function POST(req: NextRequest) {
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const rateLimitResponse = await rateLimitRequest(req, "USER_WRITE_LIMITER", "profile-sync", userId);
+    if (rateLimitResponse) return rateLimitResponse;
 
     let email = "";
     let fullName = `User_${userId.slice(-4)}`;
@@ -16,12 +20,16 @@ export async function POST(req: NextRequest) {
     try {
       const user = await currentUser();
       if (user) {
-        email = user.emailAddresses?.[0]?.emailAddress || "";
+        email = user.primaryEmailAddress?.emailAddress || user.emailAddresses?.[0]?.emailAddress || "";
         fullName = `${user.firstName || ""} ${user.lastName || ""}`.trim() || user.username || fullName;
         avatarUrl = user.imageUrl || undefined;
       }
     } catch (e) {
       console.warn("currentUser() failed, proceeding with auth userId:", e);
+    }
+
+    if (!email) {
+      return NextResponse.json({ error: "An email address is required." }, { status: 400 });
     }
 
     // 1. Sync User Profile in D1
@@ -32,15 +40,10 @@ export async function POST(req: NextRequest) {
       avatar_url: avatarUrl,
     });
 
-    // 2. Fetch User Listings (Profiles manually created by user)
-    const userListings = await fetchUserListings(userId);
-
     return NextResponse.json({
       success: true,
       profile,
-      hasProfile: userListings.length > 0,
-      listing: userListings[0] || null,
-      listings: userListings,
+      profileComplete: isAccountProfileReady(profile),
     });
   } catch (error: unknown) {
     console.error("POST /api/profile/sync error:", error);

@@ -1,75 +1,143 @@
 "use client";
-import React, { useState, useEffect, useRef } from "react";
+
+import React, { useState, useEffect, useReducer, useRef } from "react";
+import { Briefcase, ExternalLink, MapPin, Plus } from "lucide-react";
+import { toast } from "sonner";
 import { JobPosting, Listing } from "@/lib/db";
+import {
+  asyncResourceReducer,
+  idleResource,
+  operationReducer,
+} from "@/lib/stateMachines/asyncResource";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 
 interface JobPostingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   listing: Listing;
-  currentUser: any | null;
+  currentUser: { id?: string; email?: string; initials?: string } | null;
 }
 
-export function JobPostingsModal({ isOpen, onClose, listing, currentUser }: JobPostingsModalProps) {
-  const [jobs, setJobs] = useState<JobPosting[]>([]);
-  const [loading, setLoading] = useState(true);
+export function JobPostingsModal({
+  isOpen,
+  onClose,
+  listing,
+  currentUser,
+}: JobPostingsModalProps) {
+  const [jobsResource, dispatchJobs] = useReducer(
+    asyncResourceReducer<JobPosting[]>,
+    undefined,
+    idleResource<JobPosting[]>
+  );
+  const jobRequestId = useRef(0);
+  const jobs = jobsResource.data ?? [];
+  const loading = jobsResource.status === "idle" || jobsResource.status === "loading";
+  const loadError = jobsResource.status === "error" ? jobsResource.error : null;
+
+  const setJobs = (
+    next: JobPosting[] | ((current: JobPosting[]) => JobPosting[])
+  ) =>
+    dispatchJobs({
+      type: "update",
+      update: (current) =>
+        typeof next === "function" ? next(current ?? []) : next,
+    });
+
   const [showAddForm, setShowAddForm] = useState(false);
   const [title, setTitle] = useState("");
   const [location, setLocation] = useState("");
   const [employmentType, setEmploymentType] = useState("Full-time");
   const [applicationUrl, setApplicationUrl] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [submitOperation, dispatchSubmitOperation] = useReducer(operationReducer, {
+    status: "idle",
+  });
+  const submitting = submitOperation.status === "pending";
   const [error, setError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const [retryVersion, setRetryVersion] = useState(0);
 
   // Match the server-side ownership check; system-owned placeholder listings are not editable.
   const isOwner = Boolean(currentUser && listing.owner_id === currentUser.id);
 
   useEffect(() => {
     if (!isOpen) return;
-    dialogRef.current?.focus();
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-      if (event.key === "Tab" && dialogRef.current) {
-        const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
-        if (!focusable.length) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-
+    const controller = new AbortController();
     async function loadJobs() {
-      setLoading(true);
+      const requestId = ++jobRequestId.current;
+      dispatchJobs({ type: "start", requestId });
       try {
-        const res = await fetch(`/api/jobs?listing_id=${listing.id}`);
-        if (res.ok) {
-          const data = await res.json();
-          setJobs(Array.isArray(data) ? data : (data.jobs || []));
+        const res = await fetch(`/api/jobs?listing_id=${listing.id}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("Job postings could not be loaded.");
+        const data = await res.json();
+        if (!controller.signal.aborted) {
+          dispatchJobs({
+            type: "success",
+            requestId,
+            data: Array.isArray(data) ? data : data.jobs || [],
+          });
         }
       } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
         console.error("Failed to load jobs:", err);
-      } finally {
-        setLoading(false);
+        dispatchJobs({
+          type: "failure",
+          requestId,
+          error:
+            err instanceof Error
+              ? err.message
+              : "Job postings could not be loaded.",
+        });
       }
     }
 
     loadJobs();
-  }, [isOpen, listing.id]);
-
-  if (!isOpen) return null;
+    return () => controller.abort();
+  }, [isOpen, listing.id, retryVersion]);
 
   const handleAddJobSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     if (!title || !location || !applicationUrl) return;
 
-    setSubmitting(true);
+    dispatchSubmitOperation({ type: "start" });
     setError(null);
     try {
       const res = await fetch("/api/jobs", {
@@ -95,71 +163,58 @@ export function JobPostingsModal({ isOpen, onClose, listing, currentUser }: JobP
       setLocation("");
       setApplicationUrl("");
       setShowAddForm(false);
-    } catch (err: any) {
-      setError(err.message || "Failed to create job posting.");
-    } finally {
-      setSubmitting(false);
+      dispatchSubmitOperation({ type: "success" });
+      toast.success("Job posted");
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : "Failed to create job posting.";
+      setError(message);
+      dispatchSubmitOperation({ type: "failure", message });
     }
   };
 
   return (
-    <div className="jobs-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className="jobs-modal" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="jobs-modal-title" tabIndex={-1}>
-        <button type="button" className="jobs-close" onClick={onClose} aria-label="Close jobs dialog">
-          &times;
-        </button>
-        <span className="jobs-kicker">{listing.name.toUpperCase()} JOBS</span>
-        <h2 id="jobs-modal-title">Careers at {listing.name}</h2>
-        <p className="jobs-desc">Explore active job opportunities and apply directly.</p>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="max-h-[85vh] sm:max-w-lg">
+        <DialogHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+            <Badge variant="outline">{listing.name} careers</Badge>
+            {isOwner && !showAddForm ? (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setShowAddForm(true)}
+              >
+                <Plus data-icon="inline-start" />
+                Post a job
+              </Button>
+            ) : null}
+          </div>
+          <DialogTitle>Careers at {listing.name}</DialogTitle>
+          <DialogDescription>
+            Open roles at {listing.name}
+            {listing.city ? ` in ${listing.city}` : ""}.
+          </DialogDescription>
+        </DialogHeader>
 
-        {loading ? (
-          <div className="jobs-loading">Loading career opportunities...</div>
-        ) : (
-          <div className="jobs-content">
-            {jobs.length === 0 && !showAddForm ? (
-              <div className="jobs-empty">
-                <p>No active openings at the moment.</p>
-                {isOwner && (
-                  <button className="jobs-btn-primary" onClick={() => setShowAddForm(true)}>
-                    + Post the first job
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="jobs-list">
-                {!showAddForm && jobs.map((job) => (
-                  <div key={job.id} className="job-card">
-                    <div>
-                      <h3>{job.title}</h3>
-                      <p>{job.location} &bull; {job.employment_type}</p>
-                    </div>
-                    <a
-                      href={job.application_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="job-apply"
-                    >
-                      Apply &rarr;
-                    </a>
-                  </div>
-                ))}
+        <ScrollArea className="max-h-[60vh] pr-3">
+          {showAddForm ? (
+            <form onSubmit={handleAddJobSubmit} className="flex flex-col gap-4 py-1">
+              {error ? (
+                <Alert variant="destructive">
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              ) : null}
 
-                {!showAddForm && isOwner && (
-                  <button className="jobs-btn-secondary" onClick={() => setShowAddForm(true)}>
-                    + Add another job posting
-                  </button>
-                )}
-              </div>
-            )}
-
-            {showAddForm && (
-              <form onSubmit={handleAddJobSubmit} className="add-job-form">
-                <h3>Post a New Job</h3>
-                {error && <div className="jobs-error">{error}</div>}
-                
-                <div className="form-group">
-                  <label htmlFor="job-title">Job Title</label>
-                  <input
+              <FieldGroup className="gap-4">
+                <Field>
+                  <FieldLabel htmlFor="job-title">Job Title</FieldLabel>
+                  <Input
                     id="job-title"
                     type="text"
                     value={title}
@@ -168,12 +223,12 @@ export function JobPostingsModal({ isOpen, onClose, listing, currentUser }: JobP
                     required
                     disabled={submitting}
                   />
-                </div>
+                </Field>
 
-                <div className="form-row">
-                  <div className="form-group flex-1">
-                    <label htmlFor="job-location">Location</label>
-                    <input
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="job-location">Location</FieldLabel>
+                    <Input
                       id="job-location"
                       type="text"
                       value={location}
@@ -182,242 +237,143 @@ export function JobPostingsModal({ isOpen, onClose, listing, currentUser }: JobP
                       required
                       disabled={submitting}
                     />
-                  </div>
-                  <div className="form-group">
-                    <label htmlFor="job-type">Type</label>
-                    <select
-                      id="job-type"
+                  </Field>
+
+                  <Field>
+                    <FieldLabel htmlFor="job-type">Employment Type</FieldLabel>
+                    <Select
                       value={employmentType}
-                      onChange={(e) => setEmploymentType(e.target.value)}
+                      onValueChange={setEmploymentType}
                       disabled={submitting}
                     >
-                      <option value="Full-time">Full-time</option>
-                      <option value="Part-time">Part-time</option>
-                      <option value="Contract">Contract</option>
-                      <option value="Internship">Internship</option>
-                    </select>
-                  </div>
+                      <SelectTrigger id="job-type" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="Full-time">Full-time</SelectItem>
+                          <SelectItem value="Part-time">Part-time</SelectItem>
+                          <SelectItem value="Contract">Contract</SelectItem>
+                          <SelectItem value="Internship">Internship</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
                 </div>
 
-                <div className="form-group">
-                  <label htmlFor="job-url">Application URL</label>
-                  <input
+                <Field>
+                  <FieldLabel htmlFor="job-url">Application URL</FieldLabel>
+                  <Input
                     id="job-url"
                     type="url"
                     value={applicationUrl}
                     onChange={(e) => setApplicationUrl(e.target.value)}
-                    placeholder="e.g. https://company.com/careers/apply"
+                    placeholder="https://company.com/careers/apply"
                     required
                     disabled={submitting}
                   />
-                </div>
+                </Field>
+              </FieldGroup>
 
-                <div className="form-actions">
-                  <button
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setShowAddForm(false);
+                    setError(null);
+                  }}
+                  disabled={submitting}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={submitting}>
+                  {submitting ? <Spinner data-icon="inline-start" /> : null}
+                  {submitting ? "Posting..." : "Publish role"}
+                </Button>
+              </div>
+            </form>
+          ) : loading ? (
+            <div className="flex flex-col gap-3 py-2" aria-label="Loading jobs">
+              <Skeleton className="h-20 w-full rounded-xl" />
+              <Skeleton className="h-20 w-full rounded-xl" />
+            </div>
+          ) : loadError ? (
+            <Alert variant="destructive" className="my-2">
+              <AlertDescription className="flex items-center justify-between gap-3">
+                <span>{loadError}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRetryVersion((v) => v + 1)}
+                >
+                  Retry
+                </Button>
+              </AlertDescription>
+            </Alert>
+          ) : jobs.length === 0 ? (
+            <Empty className="border-border my-2 rounded-xl border p-6">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <Briefcase />
+                </EmptyMedia>
+                <EmptyTitle>No open roles listed</EmptyTitle>
+                <EmptyDescription>
+                  {isOwner
+                    ? "Publish your first open position to attract builders."
+                    : `${listing.name} hasn’t posted any open roles yet.`}
+                </EmptyDescription>
+              </EmptyHeader>
+              {isOwner ? (
+                <EmptyContent>
+                  <Button
                     type="button"
-                    className="jobs-btn-link"
-                    onClick={() => setShowAddForm(false)}
-                    disabled={submitting}
+                    size="sm"
+                    onClick={() => setShowAddForm(true)}
                   >
-                    Cancel
-                  </button>
-                  <button type="submit" className="jobs-btn-primary" disabled={submitting}>
-                    {submitting ? "Posting..." : "Post Job"}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        )}
-      </div>
-
-      <style jsx global>{`
-        .jobs-overlay {
-          position: fixed;
-          inset: 0;
-          z-index: 100;
-          background: rgba(25, 49, 39, 0.4);
-          backdrop-filter: blur(8px);
-          display: grid;
-          place-items: center;
-          padding: 20px;
-          animation: fadeIn 0.2s ease-out;
-        }
-        .jobs-modal {
-          position: relative;
-          background: rgba(255, 253, 249, 0.95);
-          border: 1px solid rgba(216, 224, 212, 0.7);
-          border-radius: 12px;
-          box-shadow: 0 20px 50px rgba(28, 51, 36, 0.15);
-          width: 100%;
-          max-width: 460px;
-          padding: 30px;
-          display: flex;
-          flex-direction: column;
-          animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-        .jobs-close {
-          position: absolute;
-          top: 15px;
-          right: 20px;
-          background: none;
-          border: 0;
-          font-size: 24px;
-          cursor: pointer;
-          color: #738177;
-          transition: color 0.2s;
-        }
-        .jobs-close:hover {
-          color: #193127;
-        }
-        .jobs-kicker {
-          font: 500 9px "DM Mono", monospace;
-          letter-spacing: 1.5px;
-          color: #78a747;
-          margin-bottom: 8px;
-        }
-        .jobs-modal h2 {
-          font: 500 24px Fraunces, serif;
-          margin: 0 0 8px;
-          color: #193127;
-        }
-        .jobs-desc {
-          font-size: 13px;
-          color: #526359;
-          margin: 0 0 20px;
-          line-height: 1.45;
-        }
-        .jobs-loading {
-          padding: 40px 0;
-          text-align: center;
-          font-size: 13px;
-          color: #738177;
-        }
-        .jobs-empty {
-          padding: 30px 10px;
-          text-align: center;
-          background: #fbfbf9;
-          border: 1px dashed #d8e0d4;
-          border-radius: 8px;
-        }
-        .jobs-empty p {
-          font-size: 13px;
-          color: #738177;
-          margin: 0 0 15px;
-        }
-        .jobs-btn-primary {
-          border: 0;
-          border-radius: 6px;
-          background: #1d3328;
-          color: white;
-          padding: 10px 20px;
-          font-size: 13px;
-          font-weight: 600;
-          cursor: pointer;
-          transition: background-color 0.2s;
-        }
-        .jobs-btn-primary:hover {
-          background: #2d4c3c;
-        }
-        .jobs-btn-secondary {
-          width: 100%;
-          border: 1px dashed #d8e0d4;
-          border-radius: 6px;
-          background: none;
-          color: #526359;
-          padding: 12px;
-          font-size: 12px;
-          font-weight: 600;
-          cursor: pointer;
-          transition: background-color 0.2s, border-color 0.2s;
-          margin-top: 10px;
-        }
-        .jobs-btn-secondary:hover {
-          background: #fbfbf9;
-          border-color: #78a747;
-          color: #193127;
-        }
-        .jobs-list {
-          max-height: 300px;
-          overflow-y: auto;
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-        .job-card {
-          background: white;
-          border: 1px solid #d8e0d4;
-          border-radius: 8px;
-          padding: 14px 16px;
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 15px;
-          transition: border-color 0.2s, box-shadow 0.2s;
-        }
-        .job-card:hover {
-          border-color: #78a747;
-          box-shadow: 0 4px 12px rgba(120,167,71,0.06);
-        }
-        .job-card h3 {
-          font-size: 14px;
-          font-weight: 600;
-          margin: 0 0 4px;
-          color: #193127;
-        }
-        .job-card p {
-          font-size: 11px;
-          color: #738177;
-          margin: 0;
-        }
-        .job-apply {
-          font-size: 12px;
-          font-weight: 700;
-          color: #78a747;
-          text-decoration: none;
-          white-space: nowrap;
-        }
-        .job-apply:hover {
-          text-decoration: underline;
-        }
-        .add-job-form {
-          border-top: 1px solid #d8e0d4;
-          padding-top: 20px;
-        }
-        .add-job-form h3 {
-          font-family: Fraunces, serif;
-          font-size: 18px;
-          margin: 0 0 15px;
-          color: #193127;
-        }
-        .jobs-error {
-          background: #fdf2f2;
-          border: 1px solid #fecaca;
-          color: #b91c1c;
-          border-radius: 6px;
-          padding: 10px 12px;
-          font-size: 12px;
-          margin-bottom: 16px;
-        }
-        .form-actions {
-          display: flex;
-          justify-content: flex-end;
-          align-items: center;
-          gap: 15px;
-          margin-top: 20px;
-        }
-        .jobs-btn-link {
-          background: none;
-          border: 0;
-          font-size: 13px;
-          color: #738177;
-          cursor: pointer;
-        }
-        .jobs-btn-link:hover {
-          color: #193127;
-          text-decoration: underline;
-        }
-      `}</style>
-    </div>
+                    <Plus data-icon="inline-start" />
+                    Post a job
+                  </Button>
+                </EmptyContent>
+              ) : null}
+            </Empty>
+          ) : (
+            <div className="flex flex-col gap-2.5 py-1">
+              {jobs.map((job) => (
+                <Card key={job.id} className="py-3">
+                  <CardContent className="flex items-center justify-between gap-4 px-4">
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <h3 className="truncate text-sm font-semibold">
+                        {job.title}
+                      </h3>
+                      <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="size-3" />
+                          {job.location}
+                        </span>
+                        <Badge variant="secondary" className="text-[11px]">
+                          {job.employment_type}
+                        </Badge>
+                      </div>
+                    </div>
+                    <Button size="sm" asChild>
+                      <a
+                        href={job.application_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Apply
+                        <ExternalLink data-icon="inline-end" />
+                      </a>
+                    </Button>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          )}
+        </ScrollArea>
+      </DialogContent>
+    </Dialog>
   );
 }

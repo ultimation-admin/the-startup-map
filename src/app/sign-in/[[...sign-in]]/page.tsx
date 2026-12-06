@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { SignIn } from "@clerk/nextjs";
+import { SignIn, ClerkLoaded, ClerkLoading } from "@clerk/nextjs";
 import { SignInIllustration, SignInHeaderIllustration } from "@/components/AuthIllustrations";
 
 export default function SignInPage() {
@@ -24,21 +24,15 @@ export default function SignInPage() {
     <div className="min-h-screen bg-[#FFFFFF] text-black flex flex-col justify-between relative overflow-hidden">
       {/* Top Bar with Brand & Back Link */}
       <header className="relative z-20 flex items-center justify-between px-6 py-5 max-w-7xl mx-auto w-full">
-        <Link href="/" className="inline-flex items-center gap-2.5 group">
-          <span className="w-8 h-8 rounded-xl bg-[#f85900] text-black flex items-center justify-center font-semibold text-sm shadow-none transition-colors group-hover:brightness-95">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <path d="M4 6.5 12 3l8 3.5v11L12 21l-8-3.5v-11Z" />
-              <path d="m4 6.5 8 3.5 8-3.5M12 10v11" />
-            </svg>
-          </span>
-          <span className="font-bold text-base tracking-tight text-black">The Startup Map</span>
+        <Link href="/" className="inline-flex items-center gap-2.5 group" title="The Startup Map">
+          <img src="/logo.svg" alt="The Startup Map" className="h-8 w-auto" />
         </Link>
 
         <Link
           href="/"
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-black bg-white hover:bg-[#E3E3E3] border border-[#E3E3E3] rounded-full shadow-sm backdrop-blur-md transition-all active:scale-95"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-black bg-white hover:bg-[#E3E3E3] border border-[#E3E3E3] rounded-[8px] transition-colors"
         >
-          ← Back to Map
+          ← Back to map
         </Link>
       </header>
 
@@ -48,14 +42,14 @@ export default function SignInPage() {
           
           {/* Left Column (Desktop Illustration & Value Prop) */}
           <div className="hidden lg:flex lg:col-span-7 flex-col justify-center pr-4">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E3E3E3] border border-[#E3E3E3] text-xs font-semibold text-[#757575] mb-4 w-fit">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#000000] animate-pulse" />
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-[6px] bg-[#E3E3E3] border border-[#E3E3E3] text-xs font-medium text-[#737373] mb-4 w-fit">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#084eee]" />
               Ecosystem Connectivity
             </div>
 
-            <h1 className="text-3xl xl:text-4xl font-extrabold tracking-tight text-black leading-tight mb-3">
+            <h1 className="text-3xl xl:text-4xl font-bold tracking-tight text-black leading-tight mb-3">
               Welcome back to <br />
-              <span className="text-[#f85900]">India’s startup network.</span>
+              <span className="text-[#084eee]">India’s startup network</span>
             </h1>
 
             <p className="text-sm text-[#757575] max-w-md leading-relaxed mb-6">
@@ -69,17 +63,17 @@ export default function SignInPage() {
 
             {/* Feature Highlights */}
             <div className="grid grid-cols-3 gap-3 mt-4 max-w-lg">
-              <div className="bg-[#E3E3E3] border border-[#E3E3E3] rounded-2xl p-3 text-center">
+              <div className="bg-[#E3E3E3] border border-[#E3E3E3] rounded-[10px] p-3 text-center">
                 <span className="block text-base font-bold text-black">12+</span>
-                <span className="text-[11px] text-[#757575]">Startup Cities</span>
+                <span className="text-[11px] text-[#757575]">Startup cities</span>
               </div>
-              <div className="bg-[#E3E3E3] border border-[#E3E3E3] rounded-2xl p-3 text-center">
+              <div className="bg-[#E3E3E3] border border-[#E3E3E3] rounded-[10px] p-3 text-center">
                 <span className="block text-base font-bold text-black">3,000+</span>
-                <span className="text-[11px] text-[#757575]">Mapped Startups</span>
+                <span className="text-[11px] text-[#757575]">Mapped startups</span>
               </div>
-              <div className="bg-[#E3E3E3] border border-[#E3E3E3] rounded-2xl p-3 text-center">
+              <div className="bg-[#E3E3E3] border border-[#E3E3E3] rounded-[10px] p-3 text-center">
                 <span className="block text-base font-bold text-black">Daily</span>
-                <span className="text-[11px] text-[#757575]">Founder Stream</span>
+                <span className="text-[11px] text-[#757575]">Founder stream</span>
               </div>
             </div>
           </div>
@@ -89,13 +83,13 @@ export default function SignInPage() {
             <div className="auth-modal-card w-full max-w-[380px] shadow-2xl">
               {/* Chrome Navigation: Segmented Switcher */}
               <div className="flex items-center justify-between mb-3">
-                <div className="inline-flex items-center p-1 bg-[#E3E3E3] rounded-full text-xs font-semibold">
-                  <span className="py-1 px-3.5 rounded-full bg-white text-black shadow-xs font-semibold">
-                    Sign In
+                <div className="inline-flex items-center p-0.5 bg-[#E3E3E3] rounded-[8px] text-xs font-semibold">
+                  <span className="py-1 px-3 rounded-[6px] bg-white text-black shadow-xs font-semibold">
+                    Sign in
                   </span>
                   <Link
                     href="/sign-up"
-                    className="py-1 px-3.5 rounded-full text-[#757575] hover:text-black font-medium transition-colors"
+                    className="py-1 px-3.5 rounded-[6px] text-[#737373] hover:text-black font-medium transition-colors"
                   >
                     Create Account
                   </Link>
@@ -113,8 +107,16 @@ export default function SignInPage() {
                 <p className="text-xs text-[#757575] mt-0.5">Enter your email to continue</p>
               </div>
 
-              <div className="auth-modal-content">
-                <SignIn path="/sign-in" routing="path" signUpUrl="/sign-up" forceRedirectUrl="/" fallbackRedirectUrl="/" />
+              <div className="auth-modal-content min-h-[300px] flex flex-col justify-center">
+                <ClerkLoading>
+                  <div className="flex flex-col items-center justify-center py-12 gap-3" aria-live="polite">
+                    <div className="w-6 h-6 border-2 border-neutral-300 border-t-[#084eee] rounded-full animate-spin" />
+                    <span className="text-xs text-[#757575] font-medium">Securing session...</span>
+                  </div>
+                </ClerkLoading>
+                <ClerkLoaded>
+                  <SignIn path="/sign-in" routing="path" signUpUrl="/sign-up" forceRedirectUrl="/" fallbackRedirectUrl="/" />
+                </ClerkLoaded>
               </div>
             </div>
           </div>
@@ -124,7 +126,7 @@ export default function SignInPage() {
 
       {/* Footer */}
       <footer className="relative z-10 py-4 text-center text-xs text-[#757575]">
-        © {new Date().getFullYear()} The Startup Map. Made for people building what’s next.
+        © {new Date().getFullYear()} The Startup Map Made for people building what’s next.
       </footer>
     </div>
   );

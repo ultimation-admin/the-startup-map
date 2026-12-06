@@ -24,6 +24,8 @@ import {
 } from "@/components/Icons";
 import { AdminTableSkeleton } from "@/components/Skeletons";
 import { DEFAULT_PRIVACY_POLICY, DEFAULT_TERMS_OF_SERVICE } from "@/lib/legalContent";
+import { AdminBrandingSection } from "@/components/admin/AdminBrandingSection";
+import { AdminLegalSection } from "@/components/admin/AdminLegalSection";
 
 type AdminSection = "dashboard" | "profiles" | "users" | "posts" | "communities" | "branding" | "legal" | "access";
 
@@ -58,135 +60,21 @@ function AdminAuthSubscriber({
 }
 
 export default function TonyStarkAdminPage() {
-  const [activeSection, setActiveSection] = useState<AdminSection>("dashboard");
-
-  // Legal Documents State
-  const [selectedLegalDoc, setSelectedLegalDoc] = useState<"privacy_policy" | "terms_of_service">("privacy_policy");
-  const [privacyPolicyText, setPrivacyPolicyText] = useState(DEFAULT_PRIVACY_POLICY);
-  const [termsOfServiceText, setTermsOfServiceText] = useState(DEFAULT_TERMS_OF_SERVICE);
-  const [isLegalLoading, setIsLegalLoading] = useState(false);
-  const [isLegalSaving, setIsLegalSaving] = useState(false);
-  const [legalSaveMsg, setLegalSaveMsg] = useState("");
-
-  const loadLegalDocs = async () => {
-    setIsLegalLoading(true);
-    try {
-      const res = await fetch("/api/admin/legal");
-      if (res.ok) {
-        const data = await res.json();
-        if (data.privacy_policy) setPrivacyPolicyText(data.privacy_policy);
-        if (data.terms_of_service) setTermsOfServiceText(data.terms_of_service);
-      }
-    } catch (err) {
-      console.error("Failed to load legal docs:", err);
-    } finally {
-      setIsLegalLoading(false);
+  const [activeSection, setActiveSectionState] = useState<AdminSection>(() => {
+    if (typeof window !== "undefined") {
+      const param = new URLSearchParams(window.location.search).get("section");
+      const valid: AdminSection[] = ["dashboard", "profiles", "users", "posts", "communities", "branding", "legal", "access"];
+      if (param && valid.includes(param as AdminSection)) return param as AdminSection;
     }
-  };
+    return "dashboard";
+  });
 
-  const handleSaveLegalDoc = async () => {
-    setIsLegalSaving(true);
-    setLegalSaveMsg("");
-    const content = selectedLegalDoc === "privacy_policy" ? privacyPolicyText : termsOfServiceText;
-    try {
-      const res = await fetch("/api/admin/legal", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ doc: selectedLegalDoc, content }),
-      });
-      if (res.ok) {
-        setLegalSaveMsg(`Saved ${selectedLegalDoc === "privacy_policy" ? "Privacy Policy" : "Terms of Service"} successfully!`);
-        setTimeout(() => setLegalSaveMsg(""), 4000);
-      }
-    } catch (err) {
-      alert("Failed to save legal document.");
-    } finally {
-      setIsLegalSaving(false);
-    }
-  };
-
-  // Branding Settings State
-  const [logoUrl, setLogoUrl] = useState<string>("");
-  const [faviconUrl, setFaviconUrl] = useState<string>("");
-  const [isBrandingLoading, setIsBrandingLoading] = useState(false);
-  const [isBrandingSaving, setIsBrandingSaving] = useState(false);
-  const [brandingSaveMsg, setBrandingSaveMsg] = useState("");
-  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
-  const [isUploadingFavicon, setIsUploadingFavicon] = useState(false);
-
-  const loadBrandingSettings = async () => {
-    setIsBrandingLoading(true);
-    try {
-      const res = await fetch("/api/admin/branding");
-      if (res.ok) {
-        const data = await res.json();
-        setLogoUrl(data.logo_url || "");
-        setFaviconUrl(data.favicon_url || "");
-      }
-    } catch (err) {
-      console.error("Failed to load branding settings:", err);
-    } finally {
-      setIsBrandingLoading(false);
-    }
-  };
-
-  const handleFileUploadForBranding = async (file: File, type: "logo" | "favicon") => {
-    if (type === "logo") setIsUploadingLogo(true);
-    else setIsUploadingFavicon(true);
-
-    try {
-      const uploadResult = await uploadFileToR2(file, "logos");
-      if (uploadResult.url) {
-        if (type === "logo") setLogoUrl(uploadResult.url);
-        else setFaviconUrl(uploadResult.url);
-      }
-    } catch (err: any) {
-      console.error(`Failed to upload ${type}:`, err);
-      alert(err?.message || `Failed to upload ${type}`);
-    } finally {
-      if (type === "logo") setIsUploadingLogo(false);
-      else setIsUploadingFavicon(false);
-    }
-  };
-
-  const handleSaveBranding = async () => {
-    setIsBrandingSaving(true);
-    setBrandingSaveMsg("");
-    try {
-      const res = await fetch("/api/admin/branding", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ logo_url: logoUrl || null, favicon_url: faviconUrl || null }),
-      });
-      if (res.ok) {
-        setBrandingSaveMsg("App Branding saved & real-time sync broadcast sent!");
-        if (typeof window !== "undefined") {
-          try {
-            localStorage.setItem(
-              "startupmap_branding_cache",
-              JSON.stringify({ logo_url: logoUrl || null, favicon_url: faviconUrl || null })
-            );
-          } catch {}
-        }
-        if (typeof window !== "undefined" && "BroadcastChannel" in window) {
-          const bc = new BroadcastChannel("startupmap_branding_channel");
-          bc.postMessage({ type: "BRANDING_UPDATED", logo_url: logoUrl || null, favicon_url: faviconUrl || null });
-          bc.close();
-        }
-        if (typeof window !== "undefined") {
-          window.dispatchEvent(new CustomEvent("startupmap_branding_updated", { detail: { logo_url: logoUrl || null, favicon_url: faviconUrl || null } }));
-        }
-        setTimeout(() => setBrandingSaveMsg(""), 4000);
-      } else {
-        alert("Failed to save branding settings.");
-      }
-    } catch (err) {
-      console.error("Failed to save branding:", err);
-      alert("Error saving branding settings.");
-    } finally {
-      setIsBrandingSaving(false);
+  const setActiveSection = (section: AdminSection) => {
+    setActiveSectionState(section);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("section", section);
+      window.history.replaceState(null, "", url.toString());
     }
   };
 
@@ -328,14 +216,7 @@ export default function TonyStarkAdminPage() {
     }
   }, [isAuthenticated]);
 
-  useEffect(() => {
-    if (isAuthenticated && activeSection === "legal") {
-      loadLegalDocs();
-    }
-    if (isAuthenticated && activeSection === "branding") {
-      loadBrandingSettings();
-    }
-  }, [isAuthenticated, activeSection]);
+
 
   // Listing Actions
   const handleApproveListing = async (id: string) => {
@@ -641,7 +522,7 @@ export default function TonyStarkAdminPage() {
               padding: "6px 14px",
               borderRadius: "100px",
               fontSize: "11px",
-              fontWeight: 800,
+              fontWeight: 600,
               letterSpacing: "1px",
               marginBottom: "20px",
             }}
@@ -649,7 +530,7 @@ export default function TonyStarkAdminPage() {
             <LockIcon size={14} /> CLERK OAUTH ADMIN GATEWAY — LEVEL 5
           </div>
 
-          <h2 style={{ margin: "0 0 8px 0", fontSize: "22px", fontWeight: 800, color: "#ffffff" }}>
+          <h2 style={{ margin: "0 0 8px 0", fontSize: "22px", fontWeight: 600, color: "#ffffff" }}>
             STARK SECURITY GATEWAY
           </h2>
           <p style={{ margin: "0 0 24px 0", fontSize: "13.5px", color: "#94a3b8", lineHeight: "1.5" }}>
@@ -736,20 +617,20 @@ export default function TonyStarkAdminPage() {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <Link href="/" style={{ textDecoration: "none", color: "#000000", fontWeight: 800, fontSize: "18px", display: "flex", alignItems: "center", gap: "8px" }}>
+          <Link href="/" style={{ textDecoration: "none", color: "#000000", fontWeight: 600, fontSize: "18px", display: "flex", alignItems: "center", gap: "8px" }}>
             <span style={{ color: "#757575", fontSize: "20px" }}>|||</span> THE STARTUP MAP
           </Link>
-          <span style={{ background: "rgba(16, 185, 129, 0.12)", color: "#757575", border: "1px solid rgba(16, 185, 129, 0.3)", padding: "2px 8px", borderRadius: "9999px", fontSize: "9.5px", fontWeight: 800, letterSpacing: "0.8px" }}>
+          <span style={{ background: "rgba(16, 185, 129, 0.12)", color: "#757575", border: "1px solid rgba(16, 185, 129, 0.3)", padding: "2px 8px", borderRadius: "6px", fontSize: "9.5px", fontWeight: 600, letterSpacing: "normal" }}>
             BETA
           </span>
-          <span style={{ background: "#000000", color: "#ffffff", padding: "4px 10px", borderRadius: "9999px", fontSize: "11px", fontWeight: 800, letterSpacing: "0.5px" }}>
+          <span style={{ background: "#000000", color: "#ffffff", padding: "4px 10px", borderRadius: "6px", fontSize: "11px", fontWeight: 600, letterSpacing: "normal" }}>
             ADMIN CONTROL PLATFORM
           </span>
         </div>
 
         {/* SYSTEM STATUS & CONTROLS */}
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <span style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "#757575", background: "#e6f8ed", padding: "6px 12px", borderRadius: "9999px", fontWeight: 700 }}>
+          <span style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "#757575", background: "#e6f8ed", padding: "6px 12px", borderRadius: "6px", fontWeight: 700 }}>
             <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#757575" }} /> D1 Engine Sync (12ms)
           </span>
 
@@ -765,7 +646,7 @@ export default function TonyStarkAdminPage() {
               border: "none",
               background: "#757575",
               color: "#ffffff",
-              fontWeight: 800,
+              fontWeight: 600,
               fontSize: "12px",
               cursor: "pointer",
             }}
@@ -843,7 +724,7 @@ export default function TonyStarkAdminPage() {
             flexShrink: 0,
           }}
         >
-          <div style={{ padding: "0 12px 12px", fontSize: "11px", fontWeight: 700, color: "#9ca3af", letterSpacing: "0.8px" }}>
+          <div style={{ padding: "0 12px 12px", fontSize: "11px", fontWeight: 700, color: "#9ca3af", letterSpacing: "normal" }}>
             MANAGEMENT MODULES
           </div>
 
@@ -890,7 +771,7 @@ export default function TonyStarkAdminPage() {
               <MapPinIcon size={16} /> Profiles & Approvals
             </span>
             {pendingCount > 0 && (
-              <span style={{ background: "#000000", color: "#ffffff", padding: "2px 8px", borderRadius: "9999px", fontSize: "11px", fontWeight: 800 }}>
+              <span style={{ background: "#000000", color: "#ffffff", padding: "2px 8px", borderRadius: "6px", fontSize: "11px", fontWeight: 600 }}>
                 {pendingCount}
               </span>
             )}
@@ -1029,7 +910,7 @@ export default function TonyStarkAdminPage() {
           {activeSection === "dashboard" && (
             <div>
               <div style={{ marginBottom: "28px" }}>
-                <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 800 }}>Executive Dashboard</h1>
+                <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 600 }}>Executive Dashboard</h1>
                 <p style={{ margin: 0, color: "#6b7280", fontSize: "15px" }}>
                   Platform overview, geographic map distribution, and user activity analytics.
                 </p>
@@ -1038,30 +919,30 @@ export default function TonyStarkAdminPage() {
               {/* KPI STAT CARDS */}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "20px", marginBottom: "32px" }}>
                 <div style={{ background: "#ffffff", padding: "24px", borderRadius: "16px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)", borderLeft: "4px solid #f59e0b" }}>
-                  <small style={{ color: "#6b7280", fontSize: "12px", fontWeight: 700, textTransform: "uppercase" }}>Pending Moderation</small>
-                  <h2 style={{ margin: "8px 0 0 0", fontSize: "34px", fontWeight: 800, color: "#d97706" }}>{pendingCount}</h2>
+                  <small style={{ color: "#6b7280", fontSize: "12px", fontWeight: 700, textTransform: "none" }}>Pending moderation</small>
+                  <h2 style={{ margin: "8px 0 0 0", fontSize: "34px", fontWeight: 600, color: "#d97706" }}>{pendingCount}</h2>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "24px", borderRadius: "16px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)", borderLeft: "4px solid #757575" }}>
-                  <small style={{ color: "#6b7280", fontSize: "12px", fontWeight: 700, textTransform: "uppercase" }}>Live Map Profiles</small>
-                  <h2 style={{ margin: "8px 0 0 0", fontSize: "34px", fontWeight: 800, color: "#757575" }}>{verifiedCount}</h2>
+                  <small style={{ color: "#6b7280", fontSize: "12px", fontWeight: 700, textTransform: "none" }}>Live map profiles</small>
+                  <h2 style={{ margin: "8px 0 0 0", fontSize: "34px", fontWeight: 600, color: "#757575" }}>{verifiedCount}</h2>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "24px", borderRadius: "16px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)", borderLeft: "4px solid #6366f1" }}>
-                  <small style={{ color: "#6b7280", fontSize: "12px", fontWeight: 700, textTransform: "uppercase" }}>Registered Users</small>
-                  <h2 style={{ margin: "8px 0 0 0", fontSize: "34px", fontWeight: 800, color: "#4f46e5" }}>{users.length}</h2>
+                  <small style={{ color: "#6b7280", fontSize: "12px", fontWeight: 700, textTransform: "none" }}>Registered users</small>
+                  <h2 style={{ margin: "8px 0 0 0", fontSize: "34px", fontWeight: 600, color: "#4f46e5" }}>{users.length}</h2>
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "24px", borderRadius: "16px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)", borderLeft: "4px solid #ec4899" }}>
-                  <small style={{ color: "#6b7280", fontSize: "12px", fontWeight: 700, textTransform: "uppercase" }}>Community Feed Posts</small>
-                  <h2 style={{ margin: "8px 0 0 0", fontSize: "34px", fontWeight: 800, color: "#db2777" }}>{posts.length}</h2>
+                  <small style={{ color: "#6b7280", fontSize: "12px", fontWeight: 700, textTransform: "none" }}>Community feed posts</small>
+                  <h2 style={{ margin: "8px 0 0 0", fontSize: "34px", fontWeight: 600, color: "#db2777" }}>{posts.length}</h2>
                 </div>
               </div>
 
               {/* DISTRIBUTION GRID */}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px" }}>
                 <div style={{ background: "#ffffff", padding: "24px", borderRadius: "16px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)" }}>
-                  <h3 style={{ margin: "0 0 16px 0", fontSize: "18px", fontWeight: 800 }}>Geographic Ecosystem Share</h3>
+                  <h3 style={{ margin: "0 0 16px 0", fontSize: "18px", fontWeight: 600 }}>Geographic Ecosystem Share</h3>
                   <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                     {topCities.map(([city, count]) => {
                       const pct = Math.round((count / (listings.length || 1)) * 100);
@@ -1081,19 +962,19 @@ export default function TonyStarkAdminPage() {
                 </div>
 
                 <div style={{ background: "#ffffff", padding: "24px", borderRadius: "16px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)" }}>
-                  <h3 style={{ margin: "0 0 16px 0", fontSize: "18px", fontWeight: 800 }}>Entity Type Share</h3>
+                  <h3 style={{ margin: "0 0 16px 0", fontSize: "18px", fontWeight: 600 }}>Entity Type Share</h3>
                   <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", padding: "12px", background: "#f9fafb", borderRadius: "10px" }}>
                       <span style={{ fontWeight: 600 }}>Startups (`s/`)</span>
-                      <span style={{ fontWeight: 800, background: "#e6f8ed", color: "#757575", padding: "4px 12px", borderRadius: "9999px" }}>{startupProfilesCount}</span>
+                      <span style={{ fontWeight: 600, background: "#e6f8ed", color: "#757575", padding: "4px 12px", borderRadius: "6px" }}>{startupProfilesCount}</span>
                     </div>
                     <div style={{ display: "flex", justifyContent: "space-between", padding: "12px", background: "#f9fafb", borderRadius: "10px" }}>
                       <span style={{ fontWeight: 600 }}>People (`p/`)</span>
-                      <span style={{ fontWeight: 800, background: "#eeeffe", color: "#4f46e5", padding: "4px 12px", borderRadius: "9999px" }}>{peopleProfilesCount}</span>
+                      <span style={{ fontWeight: 600, background: "#eeeffe", color: "#4f46e5", padding: "4px 12px", borderRadius: "6px" }}>{peopleProfilesCount}</span>
                     </div>
                     <div style={{ display: "flex", justifyContent: "space-between", padding: "12px", background: "#f9fafb", borderRadius: "10px" }}>
                       <span style={{ fontWeight: 600 }}>Rejected Submissions</span>
-                      <span style={{ fontWeight: 800, background: "#fee2e2", color: "#000000", padding: "4px 12px", borderRadius: "9999px" }}>{rejectedCount}</span>
+                      <span style={{ fontWeight: 600, background: "#fee2e2", color: "#000000", padding: "4px 12px", borderRadius: "6px" }}>{rejectedCount}</span>
                     </div>
                   </div>
                 </div>
@@ -1106,7 +987,7 @@ export default function TonyStarkAdminPage() {
             <div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
                 <div>
-                  <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 800 }}>Map Profiles & Moderation Queue</h1>
+                  <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 600 }}>Map Profiles & Moderation Queue</h1>
                   <p style={{ margin: 0, color: "#6b7280", fontSize: "15px" }}>
                     Structured table of map profile submissions awaiting moderation or live on the map.
                   </p>
@@ -1124,7 +1005,7 @@ export default function TonyStarkAdminPage() {
                     border: "none",
                     background: "#757575",
                     color: "#ffffff",
-                    fontWeight: 800,
+                    fontWeight: 600,
                     fontSize: "13px",
                     cursor: "pointer",
                   }}
@@ -1244,7 +1125,7 @@ export default function TonyStarkAdminPage() {
               <div style={{ background: "#ffffff", borderRadius: "16px", padding: "20px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)", overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "14px" }}>
                   <thead>
-                    <tr style={{ borderBottom: "1px solid #e5e7eb", color: "#6b7280", fontSize: "12px", textTransform: "uppercase" }}>
+                    <tr style={{ borderBottom: "1px solid #e5e7eb", color: "#6b7280", fontSize: "12px", textTransform: "none" }}>
                       <th style={{ padding: "12px 16px" }}>PROFILE / HANDLE</th>
                       <th style={{ padding: "12px 16px" }}>TYPE & CITY</th>
                       <th style={{ padding: "12px 16px" }}>SECTOR & STAGE</th>
@@ -1295,7 +1176,7 @@ export default function TonyStarkAdminPage() {
                                   <span style={{ fontSize: "11px", fontWeight: 700, color: "#757575", background: "#e6f8ed", padding: "2px 6px", borderRadius: "4px" }}>
                                     {handle}
                                   </span>
-                                  <div style={{ fontWeight: 800, fontSize: "14px", marginTop: "2px" }}>{item.name}</div>
+                                  <div style={{ fontWeight: 600, fontSize: "14px", marginTop: "2px" }}>{item.name}</div>
                                 </div>
                               </div>
                             </td>
@@ -1316,10 +1197,10 @@ export default function TonyStarkAdminPage() {
                               <span
                                 style={{
                                   padding: "4px 10px",
-                                  borderRadius: "9999px",
+                                  borderRadius: "6px",
                                   fontSize: "11px",
                                   fontWeight: 700,
-                                  textTransform: "uppercase",
+                                  textTransform: "none",
                                   background: item.review_state === "verified" ? "#dcfce7" : item.review_state === "rejected" ? "#fee2e2" : "#fef3c7",
                                   color: item.review_state === "verified" ? "#757575" : item.review_state === "rejected" ? "#000000" : "#d97706",
                                 }}
@@ -1403,7 +1284,7 @@ export default function TonyStarkAdminPage() {
           {activeSection === "users" && (
             <div>
               <div style={{ marginBottom: "24px" }}>
-                <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 800 }}>Registered Users & Security Roles</h1>
+                <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 600 }}>Registered Users & Security Roles</h1>
                 <p style={{ margin: 0, color: "#6b7280", fontSize: "15px" }}>
                   Structured table of registered platform accounts synced from Clerk.
                 </p>
@@ -1430,7 +1311,7 @@ export default function TonyStarkAdminPage() {
               <div style={{ background: "#ffffff", borderRadius: "16px", padding: "20px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)", overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "14px" }}>
                   <thead>
-                    <tr style={{ borderBottom: "1px solid #e5e7eb", color: "#6b7280", fontSize: "12px", textTransform: "uppercase" }}>
+                    <tr style={{ borderBottom: "1px solid #e5e7eb", color: "#6b7280", fontSize: "12px", textTransform: "none" }}>
                       <th style={{ padding: "12px 16px" }}>USER ACCOUNT</th>
                       <th style={{ padding: "12px 16px" }}>EMAIL ADDRESS</th>
                       <th style={{ padding: "12px 16px" }}>SECURITY ROLE</th>
@@ -1455,7 +1336,7 @@ export default function TonyStarkAdminPage() {
                           </td>
                           <td style={{ padding: "14px 16px", color: "#4b5563" }}>{u.email}</td>
                           <td style={{ padding: "14px 16px" }}>
-                            <span style={{ padding: "4px 10px", borderRadius: "6px", fontSize: "11px", fontWeight: 700, textTransform: "uppercase", background: u.role === "admin" ? "#000000" : u.role === "moderator" ? "#4f46e5" : "#eeeef2", color: u.role === "admin" || u.role === "moderator" ? "#ffffff" : "#374151" }}>
+                            <span style={{ padding: "4px 10px", borderRadius: "6px", fontSize: "11px", fontWeight: 700, textTransform: "none", background: u.role === "admin" ? "#000000" : u.role === "moderator" ? "#4f46e5" : "#eeeef2", color: u.role === "admin" || u.role === "moderator" ? "#ffffff" : "#374151" }}>
                               {u.role || "user"}
                             </span>
                           </td>
@@ -1484,16 +1365,16 @@ export default function TonyStarkAdminPage() {
           {activeSection === "communities" && (
             <div>
               <div style={{ marginBottom: "24px" }}>
-                <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 800 }}>Community Management</h1>
+                <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 600 }}>Community Management</h1>
                 <p style={{ margin: 0, color: "#6b7280", fontSize: "15px" }}>Create, manage and delete ecosystem community hubs</p>
               </div>
 
               {/* CREATE COMMUNITY FORM CARD */}
               <div style={{ background: "#ffffff", borderRadius: "16px", padding: "24px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)", marginBottom: "24px" }}>
-                <h3 style={{ margin: "0 0 14px 0", fontSize: "16px", fontWeight: 800, color: "#000000" }}>+ Create New Community</h3>
+                <h3 style={{ margin: "0 0 14px 0", fontSize: "16px", fontWeight: 600, color: "#000000" }}>+ Create New Community</h3>
                 <form onSubmit={handleCreateCommunity} style={{ display: "flex", gap: "12px", alignItems: "flex-end" }}>
                   <div style={{ flex: 1 }}>
-                    <label style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#757575", marginBottom: "4px", textTransform: "uppercase" }}>COMMUNITY HANDLE / NAME</label>
+                    <label style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#757575", marginBottom: "4px", textTransform: "none" }}>Community handle / name</label>
                     <input
                       type="text"
                       required
@@ -1504,7 +1385,7 @@ export default function TonyStarkAdminPage() {
                     />
                   </div>
                   <div style={{ flex: 2 }}>
-                    <label style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#757575", marginBottom: "4px", textTransform: "uppercase" }}>DESCRIPTION (OPTIONAL)</label>
+                    <label style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#757575", marginBottom: "4px", textTransform: "none" }}>Description (optional)</label>
                     <input
                       type="text"
                       placeholder="e.g. Discussions for founders, updates & launch announcements"
@@ -1525,12 +1406,12 @@ export default function TonyStarkAdminPage() {
 
               {/* EXISTING COMMUNITIES TABLE */}
               <div style={{ background: "#ffffff", borderRadius: "16px", padding: "20px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)", overflowX: "auto" }}>
-                <div style={{ fontWeight: 800, fontSize: "14px", color: "#000000", marginBottom: "16px" }}>
+                <div style={{ fontWeight: 600, fontSize: "14px", color: "#000000", marginBottom: "16px" }}>
                   EXISTING COMMUNITIES ({communities.length})
                 </div>
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "14px" }}>
                   <thead>
-                    <tr style={{ borderBottom: "1px solid #e5e7eb", color: "#6b7280", fontSize: "12px", textTransform: "uppercase" }}>
+                    <tr style={{ borderBottom: "1px solid #e5e7eb", color: "#6b7280", fontSize: "12px", textTransform: "none" }}>
                       <th style={{ padding: "12px 16px" }}>COMMUNITY HANDLE</th>
                       <th style={{ padding: "12px 16px" }}>DESCRIPTION</th>
                       <th style={{ padding: "12px 16px", textAlign: "right" }}>ACTION</th>
@@ -1546,7 +1427,7 @@ export default function TonyStarkAdminPage() {
                     ) : (
                       communities.map((c) => (
                         <tr key={c.id} style={{ borderBottom: "1px solid #f3f4f6" }}>
-                          <td style={{ padding: "14px 16px", fontWeight: 800, color: "#757575", fontSize: "15px" }}>
+                          <td style={{ padding: "14px 16px", fontWeight: 600, color: "#757575", fontSize: "15px" }}>
                             /{c.name.replace(/^\//, "")}
                           </td>
                           <td style={{ padding: "14px 16px", color: "#475569" }}>{c.description || "—"}</td>
@@ -1572,7 +1453,7 @@ export default function TonyStarkAdminPage() {
           {activeSection === "posts" && (
             <div>
               <div style={{ marginBottom: "24px" }}>
-                <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 800 }}>Community Posts & Moderation Table</h1>
+                <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 600 }}>Community Posts & Moderation Table</h1>
                 <p style={{ margin: 0, color: "#6b7280", fontSize: "15px" }}>
                   Monitor 24-hour community posts and remove policy-violating content.
                 </p>
@@ -1599,7 +1480,7 @@ export default function TonyStarkAdminPage() {
               <div style={{ background: "#ffffff", borderRadius: "16px", padding: "20px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)", overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "14px" }}>
                   <thead>
-                    <tr style={{ borderBottom: "1px solid #e5e7eb", color: "#6b7280", fontSize: "12px", textTransform: "uppercase" }}>
+                    <tr style={{ borderBottom: "1px solid #e5e7eb", color: "#6b7280", fontSize: "12px", textTransform: "none" }}>
                       <th style={{ padding: "12px 16px" }}>AUTHOR</th>
                       <th style={{ padding: "12px 16px" }}>COMMUNITY</th>
                       <th style={{ padding: "12px 16px" }}>CONTENT</th>
@@ -1643,295 +1524,17 @@ export default function TonyStarkAdminPage() {
           )}
 
           {/* MODULE 6: APP BRANDING & ASSETS (LOGO & FAVICON) */}
-          {activeSection === "branding" && (
-            <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
-                <div>
-                  <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 800 }}>App Branding & Assets</h1>
-                  <p style={{ margin: 0, color: "#6b7280", fontSize: "15px" }}>
-                    Upload custom Logo and Favicon images. Changes sync in real-time across all active users and browser tabs.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={isBrandingSaving || isUploadingLogo || isUploadingFavicon}
-                  onClick={handleSaveBranding}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                    padding: "10px 20px",
-                    borderRadius: "10px",
-                    border: "none",
-                    background: "#757575",
-                    color: "#ffffff",
-                    fontWeight: 800,
-                    fontSize: "14px",
-                    cursor: isBrandingSaving ? "not-allowed" : "pointer",
-                    opacity: isBrandingSaving ? 0.7 : 1,
-                  }}
-                >
-                  <CheckIcon size={16} /> {isBrandingSaving ? "Saving..." : "Save Branding"}
-                </button>
-              </div>
-
-              {brandingSaveMsg && (
-                <div style={{ marginBottom: "20px", padding: "12px 16px", borderRadius: "10px", background: "#dcfce7", color: "#15803d", fontWeight: 700, fontSize: "14px", border: "1px solid #bbf7d0" }}>
-                  {brandingSaveMsg}
-                </div>
-              )}
-
-              {isBrandingLoading ? (
-                <div style={{ padding: "40px", textAlign: "center", color: "#6b7280" }}>Loading branding settings...</div>
-              ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "24px" }}>
-                  {/* APP LOGO CARD */}
-                  <div style={{ background: "#ffffff", borderRadius: "16px", padding: "24px", border: "1px solid #e5e7eb", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
-                      <span style={{ color: "#757575", display: "inline-flex" }}>
-                        <SparklesIcon size={20} />
-                      </span>
-                      <h3 style={{ margin: 0, fontSize: "18px", fontWeight: 800, color: "#000000" }}>Application Logo</h3>
-                    </div>
-                    <p style={{ margin: "0 0 16px 0", fontSize: "13px", color: "#6b7280" }}>
-                      Displayed in top header bar. Recommended height around 32-40px (SVG, WebP, PNG, JPEG). Automatically scales with preserved proportions.
-                    </p>
-
-                    {/* LOGO LIVE PREVIEW BOX */}
-                    <div style={{ background: "#f8fafc", borderRadius: "12px", border: "2px dashed #cbd5e1", padding: "20px", textAlign: "center", marginBottom: "16px", minHeight: "100px", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                      {getPublicMediaUrl(logoUrl) ? (
-                        <img src={getPublicMediaUrl(logoUrl)!} alt="App Logo Preview" style={{ maxHeight: "36px", maxWidth: "160px", width: "auto", height: "auto", objectFit: "contain" }} />
-                      ) : (
-                        <div style={{ color: "#94a3b8", fontSize: "13px", fontWeight: 600 }}>
-                          Default Text Logo: <span style={{ color: "#757575", fontWeight: 800 }}>The Startup Map</span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* UPLOAD & RESET ACTIONS */}
-                    <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                      <label style={{ flex: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px", padding: "10px 14px", borderRadius: "10px", background: "#000000", color: "#ffffff", fontWeight: 700, fontSize: "13px", cursor: isUploadingLogo ? "wait" : "pointer" }}>
-                        <UploadIcon size={14} /> {isUploadingLogo ? "Uploading Logo..." : "Upload Custom Logo"}
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                          style={{ display: "none" }}
-                          disabled={isUploadingLogo}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) handleFileUploadForBranding(file, "logo");
-                          }}
-                        />
-                      </label>
-
-                      {logoUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setLogoUrl("")}
-                          style={{ padding: "10px 14px", borderRadius: "10px", border: "1px solid #e5e7eb", background: "#ffffff", color: "#000000", fontWeight: 700, fontSize: "13px", cursor: "pointer" }}
-                        >
-                          Reset Default
-                        </button>
-                      )}
-                    </div>
-
-                    <input
-                      type="text"
-                      placeholder="Or enter Image URL (e.g. https://...)"
-                      value={logoUrl}
-                      onChange={(e) => setLogoUrl(e.target.value)}
-                      style={{ width: "100%", marginTop: "12px", padding: "10px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", fontSize: "13px", boxSizing: "border-box" }}
-                    />
-                  </div>
-
-                  {/* APP FAVICON CARD */}
-                  <div style={{ background: "#ffffff", borderRadius: "16px", padding: "24px", border: "1px solid #e5e7eb", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
-                      <span style={{ color: "#757575", display: "inline-flex" }}>
-                        <GlobeIcon size={20} />
-                      </span>
-                      <h3 style={{ margin: 0, fontSize: "18px", fontWeight: 800, color: "#000000" }}>Browser Favicon</h3>
-                    </div>
-                    <p style={{ margin: "0 0 16px 0", fontSize: "13px", color: "#6b7280" }}>
-                      Displayed in browser tab header (ICO, PNG, SVG, 32x32px recommended).
-                    </p>
-
-                    {/* FAVICON TAB MOCKUP PREVIEW */}
-                    <div style={{ background: "#e2e8f0", borderRadius: "12px", padding: "12px 16px 0 16px", marginBottom: "16px" }}>
-                      <div style={{ background: "#ffffff", borderRadius: "10px 10px 0 0", padding: "8px 14px", display: "inline-flex", alignItems: "center", gap: "8px", maxWidth: "220px", boxShadow: "0 -2px 6px rgba(0,0,0,0.04)" }}>
-                        {getPublicMediaUrl(faviconUrl) ? (
-                          <img src={getPublicMediaUrl(faviconUrl)!} alt="Favicon" style={{ width: "18px", height: "18px", objectFit: "contain" }} />
-                        ) : (
-                          <span style={{ fontSize: "14px" }}>📍</span>
-                        )}
-                        <span style={{ fontSize: "12px", fontWeight: 700, color: "#1e293b", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>The Startup Map</span>
-                      </div>
-                    </div>
-
-                    {/* UPLOAD & RESET ACTIONS */}
-                    <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                      <label style={{ flex: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px", padding: "10px 14px", borderRadius: "10px", background: "#000000", color: "#ffffff", fontWeight: 700, fontSize: "13px", cursor: isUploadingFavicon ? "wait" : "pointer" }}>
-                        <UploadIcon size={14} /> {isUploadingFavicon ? "Uploading Favicon..." : "Upload Custom Favicon"}
-                        <input
-                          type="file"
-                          accept="image/x-icon,image/vnd.microsoft.icon,image/png,image/svg+xml,image/webp"
-                          style={{ display: "none" }}
-                          disabled={isUploadingFavicon}
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file) handleFileUploadForBranding(file, "favicon");
-                          }}
-                        />
-                      </label>
-
-                      {faviconUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setFaviconUrl("")}
-                          style={{ padding: "10px 14px", borderRadius: "10px", border: "1px solid #e5e7eb", background: "#ffffff", color: "#000000", fontWeight: 700, fontSize: "13px", cursor: "pointer" }}
-                        >
-                          Reset Default
-                        </button>
-                      )}
-                    </div>
-
-                    <input
-                      type="text"
-                      placeholder="Or enter Favicon URL (e.g. https://...)"
-                      value={faviconUrl}
-                      onChange={(e) => setFaviconUrl(e.target.value)}
-                      style={{ width: "100%", marginTop: "12px", padding: "10px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", fontSize: "13px", boxSizing: "border-box" }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+          {activeSection === "branding" && <AdminBrandingSection />}
 
           {/* MODULE 7: LEGAL DOCUMENTS EDITOR */}
-          {activeSection === "legal" && (
-            <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
-                <div>
-                  <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 800 }}>Legal & Compliance Documents</h1>
-                  <p style={{ margin: 0, color: "#6b7280", fontSize: "15px" }}>
-                    Manage live terms of service and privacy policy documents displayed across the startup map platform.
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={isLegalSaving}
-                  onClick={handleSaveLegalDoc}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                    padding: "10px 20px",
-                    borderRadius: "10px",
-                    border: "none",
-                    background: "#757575",
-                    color: "#ffffff",
-                    fontWeight: 800,
-                    fontSize: "14px",
-                    cursor: isLegalSaving ? "not-allowed" : "pointer",
-                    opacity: isLegalSaving ? 0.7 : 1,
-                  }}
-                >
-                  <CheckIcon size={16} /> {isLegalSaving ? "Saving..." : "Save Changes"}
-                </button>
-              </div>
-
-              {legalSaveMsg && (
-                <div style={{ marginBottom: "20px", padding: "12px 16px", borderRadius: "10px", background: "#dcfce7", color: "#15803d", fontWeight: 700, fontSize: "14px", border: "1px solid #bbf7d0" }}>
-                  {legalSaveMsg}
-                </div>
-              )}
-
-              {/* TAB SELECTOR */}
-              <div style={{ display: "flex", gap: "12px", marginBottom: "20px", borderBottom: "2px solid #e5e7eb", paddingBottom: "12px" }}>
-                <button
-                  type="button"
-                  onClick={() => setSelectedLegalDoc("privacy_policy")}
-                  style={{
-                    padding: "10px 20px",
-                    borderRadius: "8px",
-                    border: "none",
-                    background: selectedLegalDoc === "privacy_policy" ? "#000000" : "#f3f4f6",
-                    color: selectedLegalDoc === "privacy_policy" ? "#ffffff" : "#4b5563",
-                    fontWeight: 700,
-                    fontSize: "14px",
-                    cursor: "pointer",
-                  }}
-                >
-                  Privacy Policy
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedLegalDoc("terms_of_service")}
-                  style={{
-                    padding: "10px 20px",
-                    borderRadius: "8px",
-                    border: "none",
-                    background: selectedLegalDoc === "terms_of_service" ? "#000000" : "#f3f4f6",
-                    color: selectedLegalDoc === "terms_of_service" ? "#ffffff" : "#4b5563",
-                    fontWeight: 700,
-                    fontSize: "14px",
-                    cursor: "pointer",
-                  }}
-                >
-                  Terms of Service
-                </button>
-              </div>
-
-              {isLegalLoading ? (
-                <div style={{ padding: "40px", textAlign: "center", color: "#6b7280" }}>Loading legal content...</div>
-              ) : (
-                <div style={{ background: "#ffffff", borderRadius: "16px", padding: "24px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
-                    <label style={{ fontSize: "13px", fontWeight: 700, color: "#374151" }}>
-                      EDIT {selectedLegalDoc === "privacy_policy" ? "PRIVACY POLICY" : "TERMS OF SERVICE"} CONTENT
-                    </label>
-                    <span style={{ fontSize: "12px", color: "#9ca3af" }}>Markdown / Plain text format supported</span>
-                  </div>
-
-                  <textarea
-                    rows={22}
-                    value={selectedLegalDoc === "privacy_policy" ? privacyPolicyText : termsOfServiceText}
-                    onChange={(e) => {
-                      if (selectedLegalDoc === "privacy_policy") {
-                        setPrivacyPolicyText(e.target.value);
-                      } else {
-                        setTermsOfServiceText(e.target.value);
-                      }
-                    }}
-                    style={{
-                      width: "100%",
-                      padding: "16px",
-                      borderRadius: "12px",
-                      border: "1px solid #d1d5db",
-                      fontFamily: "monospace, monospace",
-                      fontSize: "13.5px",
-                      lineHeight: "1.6",
-                      color: "#1f2937",
-                      background: "#f9fafb",
-                      resize: "vertical",
-                      boxSizing: "border-box",
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-          )}
+          {activeSection === "legal" && <AdminLegalSection />}
 
           {/* ACCESS MANAGEMENT SECTION */}
           {activeSection === "access" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div>
-                  <h2 style={{ fontSize: "24px", fontWeight: 800, margin: 0, color: "#000000" }}>
+                  <h2 style={{ fontSize: "24px", fontWeight: 600, margin: 0, color: "#000000" }}>
                     Access Management & Security Clearance
                   </h2>
                   <p style={{ margin: "4px 0 0", color: "#6b7280", fontSize: "14px" }}>
@@ -1947,7 +1550,7 @@ export default function TonyStarkAdminPage() {
                     padding: "6px 14px",
                     borderRadius: "100px",
                     fontSize: "12px",
-                    fontWeight: 800,
+                    fontWeight: 600,
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "6px",
@@ -1970,7 +1573,7 @@ export default function TonyStarkAdminPage() {
                   gap: "16px",
                 }}
               >
-                <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 800, color: "#000000" }}>
+                <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 600, color: "#000000" }}>
                   Active Master Admin Authorization Profile
                 </h3>
 
@@ -1982,16 +1585,16 @@ export default function TonyStarkAdminPage() {
                   }}
                 >
                   <div style={{ background: "#f8fafc", padding: "16px", borderRadius: "12px", border: "1px solid #e2e8f0" }}>
-                    <div style={{ fontSize: "11px", fontWeight: 700, color: "#757575", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                    <div style={{ fontSize: "11px", fontWeight: 700, color: "#757575", textTransform: "none", letterSpacing: "normal" }}>
                       STRICT AUTHORIZED EMAIL
                     </div>
-                    <div style={{ fontSize: "15px", fontWeight: 800, color: "#757575", marginTop: "4px" }}>
+                    <div style={{ fontSize: "15px", fontWeight: 600, color: "#757575", marginTop: "4px" }}>
                       ultimation.teams@gmail.com
                     </div>
                   </div>
 
                   <div style={{ background: "#f8fafc", padding: "16px", borderRadius: "12px", border: "1px solid #e2e8f0" }}>
-                    <div style={{ fontSize: "11px", fontWeight: 700, color: "#757575", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                    <div style={{ fontSize: "11px", fontWeight: 700, color: "#757575", textTransform: "none", letterSpacing: "normal" }}>
                       ACTIVE LOGGED-IN EMAIL
                     </div>
                     <div style={{ fontSize: "14px", fontWeight: 700, color: "#000000", marginTop: "4px" }}>
@@ -2000,7 +1603,7 @@ export default function TonyStarkAdminPage() {
                   </div>
 
                   <div style={{ background: "#f8fafc", padding: "16px", borderRadius: "12px", border: "1px solid #e2e8f0" }}>
-                    <div style={{ fontSize: "11px", fontWeight: 700, color: "#757575", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                    <div style={{ fontSize: "11px", fontWeight: 700, color: "#757575", textTransform: "none", letterSpacing: "normal" }}>
                       CLERK USER ID
                     </div>
                     <div style={{ fontSize: "12px", fontFamily: "monospace", fontWeight: 600, color: "#334155", marginTop: "6px" }}>
@@ -2009,10 +1612,10 @@ export default function TonyStarkAdminPage() {
                   </div>
 
                   <div style={{ background: "#f8fafc", padding: "16px", borderRadius: "12px", border: "1px solid #e2e8f0" }}>
-                    <div style={{ fontSize: "11px", fontWeight: 700, color: "#757575", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                    <div style={{ fontSize: "11px", fontWeight: 700, color: "#757575", textTransform: "none", letterSpacing: "normal" }}>
                       CLEARANCE STATUS
                     </div>
-                    <div style={{ fontSize: "13px", fontWeight: 800, color: "#757575", marginTop: "4px", display: "flex", alignItems: "center", gap: "6px" }}>
+                    <div style={{ fontSize: "13px", fontWeight: 600, color: "#757575", marginTop: "4px", display: "flex", alignItems: "center", gap: "6px" }}>
                       <CheckIcon size={14} /> LEVEL 5 MASTER ADMIN
                     </div>
                   </div>
@@ -2029,7 +1632,7 @@ export default function TonyStarkAdminPage() {
                   boxShadow: "0 4px 12px rgba(0,0,0,0.03)",
                 }}
               >
-                <h3 style={{ margin: "0 0 16px 0", fontSize: "16px", fontWeight: 800, color: "#000000" }}>
+                <h3 style={{ margin: "0 0 16px 0", fontSize: "16px", fontWeight: 600, color: "#000000" }}>
                   Security Policies & Access Constraints
                 </h3>
 
@@ -2080,7 +1683,7 @@ export default function TonyStarkAdminPage() {
       {editingListing && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center", padding: "16px" }}>
           <form onSubmit={handleSaveEditProfile} style={{ background: "#ffffff", borderRadius: "16px", padding: "28px", maxWidth: "480px", width: "100%", boxShadow: "0 20px 25px -5px rgba(0,0,0,0.1)" }}>
-            <h3 style={{ margin: "0 0 16px 0", fontSize: "20px", fontWeight: 800, color: "#000000" }}>Edit Map Profile</h3>
+            <h3 style={{ margin: "0 0 16px 0", fontSize: "20px", fontWeight: 600, color: "#000000" }}>Edit Map Profile</h3>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "14px", marginBottom: "20px" }}>
               <div>
@@ -2109,7 +1712,7 @@ export default function TonyStarkAdminPage() {
               <button type="button" onClick={() => setEditingListing(null)} style={{ padding: "10px 16px", borderRadius: "8px", border: "none", background: "#eeeef2", color: "#374151", fontWeight: 600, cursor: "pointer" }}>
                 Cancel
               </button>
-              <button type="submit" style={{ padding: "10px 18px", borderRadius: "8px", border: "none", background: "#757575", color: "#ffffff", fontWeight: 800, cursor: "pointer" }}>
+              <button type="submit" style={{ padding: "10px 18px", borderRadius: "8px", border: "none", background: "#757575", color: "#ffffff", fontWeight: 600, cursor: "pointer" }}>
                 Save Profile
               </button>
             </div>

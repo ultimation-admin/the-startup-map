@@ -1,38 +1,76 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import type { Listing, CommunityPost, PostReply } from "@/lib/db";
 import {
-  ArrowLeftIcon,
-  EditIcon,
-  TrashIcon,
-} from "./Icons";
+  ArrowLeft,
+  Briefcase,
+  Camera,
+  ExternalLink,
+  MapPin,
+  MessageSquare,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { Listing, CommunityPost, PostReply } from "@/lib/db";
+import { uploadFileToR2 } from "@/lib/uploadClient";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { CommunityFeedSkeleton } from "./Skeletons";
 import { EmptyFeedState } from "./EmptyFeedState";
-import { uploadFileToR2 } from "@/lib/uploadClient";
-import { ProfileArticles } from "./ProfileArticles";
 
 interface DedicatedProfileStudioProps {
   profile: Listing;
   canManageProfile?: boolean;
-  canManageArticles?: boolean;
+  hideBackButton?: boolean;
   onClose: () => void;
   onSelectListingOnMap?: (listing: Listing) => void;
   onProfileUpdated?: () => void;
   onOpenJobs?: (listing: Listing) => void;
 }
 
-type StudioTab = "posts" | "replies" | "articles";
-const studioTabs: StudioTab[] = ["posts", "replies", "articles"];
+type StudioTab = "posts" | "replies";
 
 function uniqueById<T extends { id: string }>(items: T[]): T[] {
-  return Array.from(new globalThis.Map(items.map((item) => [item.id, item])).values());
+  return Array.from(
+    new globalThis.Map(items.map((item) => [item.id, item])).values()
+  );
 }
 
 export function DedicatedProfileStudio({
   profile,
   canManageProfile = false,
-  canManageArticles = false,
+  hideBackButton = false,
   onClose,
   onSelectListingOnMap,
   onProfileUpdated,
@@ -42,7 +80,6 @@ export function DedicatedProfileStudio({
   const [profileTabInitialized, setProfileTabInitialized] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
 
-  // Profile Form States
   const [name, setName] = useState(profile.name);
   const [website, setWebsite] = useState(profile.website || "");
   const [phone, setPhone] = useState(profile.phone_number || "");
@@ -55,9 +92,16 @@ export function DedicatedProfileStudio({
 
   const [saving, setSaving] = useState(false);
   const [deletingProfile, setDeletingProfile] = useState(false);
-  const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [confirmDeleteProfileOpen, setConfirmDeleteProfileOpen] =
+    useState(false);
+  const [confirmDeletePostId, setConfirmDeletePostId] = useState<string | null>(
+    null
+  );
+  const [message, setMessage] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
-  // Posts & Replies States
   const [profilePosts, setProfilePosts] = useState<CommunityPost[]>([]);
   const [profileReplies, setProfileReplies] = useState<PostReply[]>([]);
   const [loadingContent, setLoadingContent] = useState(true);
@@ -71,34 +115,27 @@ export function DedicatedProfileStudio({
   const [postsCursor, setPostsCursor] = useState<string | null>(null);
   const [repliesCursor, setRepliesCursor] = useState<string | null>(null);
 
-  // Edit Post Inline State
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editingPostText, setEditingPostText] = useState("");
   const [postActionError, setPostActionError] = useState<string | null>(null);
-  const [postActionLoadingId, setPostActionLoadingId] = useState<string | null>(null);
+  const [postActionLoadingId, setPostActionLoadingId] = useState<string | null>(
+    null
+  );
 
-  const handle = (profile.type === "person" ? `p/${profile.slug}` : `s/${profile.slug}`).toLowerCase();
+  const handle = (
+    profile.type === "person" ? `p/${profile.slug}` : `s/${profile.slug}`
+  ).toLowerCase();
 
   const changeStudioTab = (tab: StudioTab) => {
     setActiveTab(tab);
     const url = new URL(window.location.href);
     if (tab === "posts") url.searchParams.delete("profileTab");
     else url.searchParams.set("profileTab", tab);
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-  };
-
-  const handleStudioTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, currentTab: StudioTab) => {
-    if (!(["ArrowLeft", "ArrowRight", "Home", "End"] as string[]).includes(event.key)) return;
-    event.preventDefault();
-    const direction = event.key === "ArrowRight" ? 1 : -1;
-    const nextIndex = event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? studioTabs.length - 1
-        : (studioTabs.indexOf(currentTab) + direction + studioTabs.length) % studioTabs.length;
-    const nextTab = studioTabs[nextIndex];
-    changeStudioTab(nextTab);
-    document.getElementById(`profile-tab-${nextTab}`)?.focus();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`
+    );
   };
 
   const cancelProfileEdit = () => {
@@ -118,44 +155,68 @@ export function DedicatedProfileStudio({
 
   useEffect(() => {
     const tab = new URLSearchParams(window.location.search).get("profileTab");
-    if (tab === "articles" || tab === "replies") setActiveTab(tab);
+    if (tab === "replies") setActiveTab(tab);
     setProfileTabInitialized(true);
   }, []);
 
-  // Load activity only when its tab is first opened. Articles use their own endpoint.
-  const loadProfileContent = useCallback(async (signal?: AbortSignal) => {
-    setLoadingContent(true);
-    setContentError(null);
-    try {
-      const queryParams = new URLSearchParams({
-        owner_id: profile.owner_id || "",
-      });
-      const res = await fetch(`/api/posts/profile?${queryParams.toString()}`, { signal });
-      if (!res.ok) throw new Error("Profile activity could not be loaded. Please try again.");
-      const data = await res.json();
-      if (signal?.aborted) return;
-      setProfilePosts(uniqueById(data.posts || []));
-      setProfileReplies(uniqueById(data.replies || []));
-      setHasMorePosts(Boolean(data.has_more_posts));
-      setHasMoreReplies(Boolean(data.has_more_replies));
-      setPostsCursor(data.next_posts_cursor || null);
-      setRepliesCursor(data.next_replies_cursor || null);
-      setHasLoadedProfileContent(true);
-    } catch (err) {
-      if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) return;
-      console.error("Failed to load profile posts/replies:", err);
-      setContentError(err instanceof Error ? err.message : "Profile activity could not be loaded.");
-    } finally {
-      if (!signal?.aborted) setLoadingContent(false);
-    }
-  }, [profile.owner_id]);
+  const loadProfileContent = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoadingContent(true);
+      setContentError(null);
+      try {
+        const queryParams = new URLSearchParams({
+          owner_id: profile.owner_id || "",
+        });
+        const res = await fetch(
+          `/api/posts/profile?${queryParams.toString()}`,
+          { signal }
+        );
+        if (!res.ok) {
+          throw new Error(
+            "Profile activity could not be loaded. Please try again."
+          );
+        }
+        const data = await res.json();
+        if (signal?.aborted) return;
+        setProfilePosts(uniqueById(data.posts || []));
+        setProfileReplies(uniqueById(data.replies || []));
+        setHasMorePosts(Boolean(data.has_more_posts));
+        setHasMoreReplies(Boolean(data.has_more_replies));
+        setPostsCursor(data.next_posts_cursor || null);
+        setRepliesCursor(data.next_replies_cursor || null);
+        setHasLoadedProfileContent(true);
+      } catch (err) {
+        if (
+          signal?.aborted ||
+          (err instanceof DOMException && err.name === "AbortError")
+        ) {
+          return;
+        }
+        console.error("Failed to load profile posts/replies:", err);
+        setContentError(
+          err instanceof Error
+            ? err.message
+            : "Profile activity could not be loaded."
+        );
+      } finally {
+        if (!signal?.aborted) setLoadingContent(false);
+      }
+    },
+    [profile.owner_id]
+  );
 
   useEffect(() => {
-    if (!profileTabInitialized || activeTab === "articles" || hasLoadedProfileContent) return;
+    if (!profileTabInitialized || hasLoadedProfileContent) return;
     const controller = new AbortController();
     void loadProfileContent(controller.signal);
     return () => controller.abort();
-  }, [activeTab, contentRetry, hasLoadedProfileContent, loadProfileContent, profileTabInitialized]);
+  }, [
+    activeTab,
+    contentRetry,
+    hasLoadedProfileContent,
+    loadProfileContent,
+    profileTabInitialized,
+  ]);
 
   const loadMoreProfileContent = async (kind: "posts" | "replies") => {
     const cursor = kind === "posts" ? postsCursor : repliesCursor;
@@ -167,20 +228,30 @@ export function DedicatedProfileStudio({
       const params = new URLSearchParams({ owner_id: profile.owner_id || "" });
       params.set(kind === "posts" ? "posts_cursor" : "replies_cursor", cursor);
       const response = await fetch(`/api/posts/profile?${params.toString()}`);
-      if (!response.ok) throw new Error("More profile activity could not be loaded.");
+      if (!response.ok) {
+        throw new Error("More profile activity could not be loaded.");
+      }
       const data = await response.json();
       if (kind === "posts") {
-        setProfilePosts((current) => uniqueById([...current, ...(data.posts || [])]));
+        setProfilePosts((current) =>
+          uniqueById([...current, ...(data.posts || [])])
+        );
         setHasMorePosts(Boolean(data.has_more_posts));
         setPostsCursor(data.next_posts_cursor || null);
       } else {
-        setProfileReplies((current) => uniqueById([...current, ...(data.replies || [])]));
+        setProfileReplies((current) =>
+          uniqueById([...current, ...(data.replies || [])])
+        );
         setHasMoreReplies(Boolean(data.has_more_replies));
         setRepliesCursor(data.next_replies_cursor || null);
       }
     } catch (error) {
       console.error("Failed to load more profile activity:", error);
-      setMoreContentError(error instanceof Error ? error.message : "More activity could not be loaded.");
+      setMoreContentError(
+        error instanceof Error
+          ? error.message
+          : "More activity could not be loaded."
+      );
     } finally {
       setLoadingMoreContent(false);
     }
@@ -194,11 +265,22 @@ export function DedicatedProfileStudio({
     setTweetUrl(profile.tweet_url || "");
     setLogoUrl(profile.logo_url || "");
     setMessage(null);
-  }, [profile.id, profile.name, profile.website, profile.phone_number, profile.description, profile.tweet_url, profile.logo_url]);
+  }, [
+    profile.id,
+    profile.name,
+    profile.website,
+    profile.phone_number,
+    profile.description,
+    profile.tweet_url,
+    profile.logo_url,
+  ]);
 
-  useEffect(() => () => {
-    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-  }, []);
+  useEffect(
+    () => () => {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    },
+    []
+  );
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -230,7 +312,9 @@ export function DedicatedProfileStudio({
       let savedLogoUrl = logoUrl;
       if (selectedFile) {
         const uploadResult = await uploadFileToR2(selectedFile, "logos");
-        if (!uploadResult.url) throw new Error("Image upload did not return a usable URL.");
+        if (!uploadResult.url) {
+          throw new Error("Image upload did not return a usable URL.");
+        }
         savedLogoUrl = uploadResult.url;
       }
       const res = await fetch(`/api/listings/${profile.id}`, {
@@ -256,42 +340,65 @@ export function DedicatedProfileStudio({
       if (logoFileInputRef.current) logoFileInputRef.current.value = "";
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
       previewUrlRef.current = null;
-      setMessage({ type: "success", text: "Profile details updated successfully." });
+      setMessage({
+        type: "success",
+        text: "Profile details updated successfully.",
+      });
+      toast.success("Listing updated");
       setIsEditingProfile(false);
       onProfileUpdated?.();
     } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : "Failed to update profile." });
+      setMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to update profile.",
+      });
     } finally {
       setSaving(false);
     }
   };
 
-  const handleDeleteProfile = async () => {
-    if (!confirm(`Are you sure you want to delete profile "${profile.name}"?`)) return;
+  const executeDeleteProfile = async () => {
     setDeletingProfile(true);
     setMessage(null);
     try {
-      const res = await fetch(`/api/listings/${profile.id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("The profile could not be deleted. Please try again.");
+      const res = await fetch(`/api/listings/${profile.id}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        throw new Error("The profile could not be deleted. Please try again.");
+      }
+      toast.success("Listing deleted");
+      setConfirmDeleteProfileOpen(false);
       onProfileUpdated?.();
       onClose();
     } catch (err) {
-      setMessage({ type: "error", text: err instanceof Error ? err.message : "The profile could not be deleted." });
+      setMessage({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "The profile could not be deleted.",
+      });
     } finally {
       setDeletingProfile(false);
     }
   };
 
-  const handleDeletePost = async (postId: string) => {
-    if (!confirm("Permanently delete this community post?")) return;
+  const executeDeletePost = async (postId: string) => {
     setPostActionLoadingId(postId);
     setPostActionError(null);
     try {
       const res = await fetch(`/api/posts/${postId}`, { method: "DELETE" });
-      if (!res.ok) throw new Error("The post could not be deleted. Please try again.");
+      if (!res.ok) {
+        throw new Error("The post could not be deleted. Please try again.");
+      }
       setProfilePosts((prev) => prev.filter((p) => p.id !== postId));
+      setConfirmDeletePostId(null);
+      toast.success("Post deleted");
     } catch (err) {
-      setPostActionError(err instanceof Error ? err.message : "The post could not be deleted.");
+      setPostActionError(
+        err instanceof Error ? err.message : "The post could not be deleted."
+      );
     } finally {
       setPostActionLoadingId(null);
     }
@@ -311,635 +418,629 @@ export function DedicatedProfileStudio({
         body: JSON.stringify({ content: editingPostText }),
       });
 
-      if (!res.ok) throw new Error("The post could not be saved. Please try again.");
+      if (!res.ok) {
+        throw new Error("The post could not be saved. Please try again.");
+      }
       setProfilePosts((prev) =>
-        prev.map((p) => (p.id === postId ? { ...p, content: editingPostText } : p))
+        prev.map((p) =>
+          p.id === postId ? { ...p, content: editingPostText } : p
+        )
       );
       setEditingPostId(null);
+      toast.success("Post updated");
     } catch (err) {
-      setPostActionError(err instanceof Error ? err.message : "The post could not be saved.");
+      setPostActionError(
+        err instanceof Error ? err.message : "The post could not be saved."
+      );
     } finally {
       setPostActionLoadingId(null);
     }
   };
 
   return (
-    <div className="dedicated-profile-studio" style={{ width: "100%", background: "#FFFFFF", minHeight: "100%" }}>
-      {/* TWITTER STICKY TOP HEADER BAR */}
-      <div
-        className="profile-top-header"
-        style={{
-          position: "sticky",
-          top: 0,
-          zIndex: 30,
-          display: "flex",
-          alignItems: "center",
-          gap: "16px",
-          padding: "10px 20px",
-          background: "rgba(255, 255, 255, 0.92)",
-          backdropFilter: "blur(16px)",
-          WebkitBackdropFilter: "blur(16px)",
-          borderBottom: "1px solid #E3E3E3",
-        }}
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Back to feed"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: "36px",
-            height: "36px",
-            borderRadius: "50%",
-            border: "none",
-            background: "transparent",
-            color: "#000000",
-            cursor: "pointer",
-            transition: "background-color 0.15s ease",
-          }}
-          className="hover:bg-[rgba(0,0,0,0.06)]"
-        >
-          <ArrowLeftIcon size={18} />
-        </button>
-
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <h1
-            style={{
-              margin: 0,
-              fontSize: "17px",
-              fontWeight: 800,
-              color: "#000000",
-              letterSpacing: "-0.3px",
-              lineHeight: 1.25,
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
+    <Card className="dedicated-profile-studio overflow-hidden py-0">
+      <div className="bg-background/95 sticky top-0 z-20 flex items-center gap-3 border-b px-4 py-3 backdrop-blur">
+        {!hideBackButton ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={onClose}
+            aria-label="Back to Explore"
+            className="rounded-full"
           >
-            {name}
-          </h1>
-        </div>
+            <ArrowLeft />
+          </Button>
+        ) : null}
+        <h1 className="truncate text-base font-bold">{name}</h1>
       </div>
 
-      {/* TWITTER UNBOXED PROFILE HERO SECTION (SIDE-BY-SIDE LAYOUT) */}
-      <div className="profile-hero-section" style={{ padding: "16px 20px 14px 20px" }}>
-        <div className="profile-hero-layout" style={{ display: "flex", gap: "16px", alignItems: "flex-start" }}>
-          {/* LEFT: AVATAR WITH OVERLAY CAMERA UPLOAD BUTTON */}
-          <div style={{ position: "relative", flexShrink: 0 }}>
-            <div
-              style={{
-                width: "54px",
-                height: "54px",
-                borderRadius: "50%",
-                overflow: "hidden",
-                background: logoUrl ? "transparent" : "#E3E3E3",
-                color: "#FFFFFF",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontWeight: 800,
-                fontSize: "18px",
-                border: "2px solid #FFFFFF",
-                boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-              }}
-            >
-              {logoUrl ? (
-                <img src={logoUrl} alt={name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-              ) : (
-                profile.initials
-              )}
-            </div>
-            {canManageProfile && <label
-              htmlFor="studio-logo-file"
-              style={{
-                position: "absolute",
-                bottom: "-2px",
-                right: "-2px",
-                background: "#000000",
-                color: "#FFFFFF",
-                borderRadius: "999px",
-                minWidth: "32px",
-                height: "18px",
-                padding: "0 5px",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "9px",
-                fontWeight: 700,
-                cursor: "pointer",
-                boxShadow: "0 1px 4px rgba(0,0,0,0.2)",
-                transition: "transform 0.15s ease",
-              }}
-              title="Change profile image"
-            >
-              Edit
-            </label>}
-            {canManageProfile && <input ref={logoFileInputRef} id="studio-logo-file" type="file" accept="image/*" aria-label="Upload profile image (5MB max)" style={{ display: "none" }} onChange={handleFileUpload} />}
-          </div>
-
-          {/* RIGHT: NAME, USERNAME, EDIT PROFILE BUTTON, DESCRIPTION, METADATA */}
-          <div className="profile-hero-content" style={{ flex: 1, minWidth: 0 }}>
-            {/* NAME & EDIT BUTTON ROW */}
-            <div className="profile-identity-row" style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "10px" }}>
-              <div className="profile-identity-copy">
-                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                  <h2 style={{ margin: 0, fontSize: "19px", fontWeight: 800, color: "#000000", letterSpacing: "-0.3px", lineHeight: 1.2 }}>
-                    {name}
-                  </h2>
-                  {profile.type === "startup" ? (
-                    <span title="Startup profile" style={{ color: "#757575", fontSize: "9px", fontWeight: 800, letterSpacing: "0.07em", marginLeft: "3px" }}>
-                      STARTUP
-                    </span>
-                  ) : null}
-                </div>
-                <div style={{ fontSize: "14px", color: "#757575", fontWeight: 500, marginTop: "2px" }}>
-                  {handle}
-                </div>
-              </div>
-
-              {/* EDIT PROFILE ACTION BUTTON */}
-              <div className="profile-action-group" style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "flex-end" }}>
-              {profile.type === "startup" && onOpenJobs && (
-                <button type="button" className="btn-outline-pill" onClick={() => onOpenJobs(profile)}>
-                  Jobs
-                </button>
-              )}
-              {onSelectListingOnMap && <button type="button" className="btn-outline-pill" onClick={() => onSelectListingOnMap(profile)}>View on map</button>}
-              {canManageProfile && <button
+      <CardHeader className="flex flex-row items-start gap-4 px-5 pt-5 pb-4">
+        <div className="relative shrink-0">
+          <Avatar className="size-14">
+            {logoUrl ? <AvatarImage src={logoUrl} alt={name} /> : null}
+            <AvatarFallback className="bg-muted text-base font-bold">
+              {profile.initials}
+            </AvatarFallback>
+          </Avatar>
+          {canManageProfile ? (
+            <>
+              <Button
                 type="button"
-                disabled={saving}
-                onClick={() => isEditingProfile ? cancelProfileEdit() : setIsEditingProfile(true)}
-                className={`btn-outline-pill ${isEditingProfile ? "active" : ""}`}
+                size="icon-xs"
+                variant="secondary"
+                className="border-border absolute -right-1 -bottom-1 rounded-full border"
+                title="Change profile image"
+                aria-label="Upload profile image"
+                onClick={() => logoFileInputRef.current?.click()}
               >
-                {isEditingProfile ? "Cancel" : "Edit profile"}
-              </button>}
-              </div>
-            </div>
+                <Camera />
+              </Button>
+              <input
+                ref={logoFileInputRef}
+                id="studio-logo-file"
+                type="file"
+                accept="image/*"
+                aria-label="Upload profile image (5MB max)"
+                className="hidden"
+                onChange={handleFileUpload}
+              />
+            </>
+          ) : null}
+        </div>
 
-            {/* BIO DESCRIPTION */}
-            {description && (
-              <p
-                style={{
-                  margin: "8px 0 8px 0",
-                  fontSize: "14px",
-                  color: "#000000",
-                  lineHeight: 1.45,
-                  wordBreak: "break-word",
-                }}
-              >
-                {description}
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <div className="flex items-center gap-2">
+                <h2 className="truncate text-lg font-bold">{name}</h2>
+                {profile.type === "startup" ? (
+                  <Badge variant="outline" className="text-[10px]">
+                    Startup
+                  </Badge>
+                ) : null}
+              </div>
+              <p className="text-muted-foreground font-mono text-xs">
+                {handle}
               </p>
-            )}
+            </div>
 
-            {/* METADATA ROW */}
-            <div
-              className="profile-hero-meta"
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: "10px 16px",
-                fontSize: "13px",
-                color: "#757575",
-                marginTop: "6px",
-              }}
-            >
-              {profile.city && (
-                <span>{profile.city}, India</span>
-              )}
-
-              {profile.sector && (
-                <span>{profile.sector}</span>
-              )}
-
-              {website && (
-                <div>
-                  <a
-                    href={website.startsWith("http") ? website : `https://${website}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ color: "#000000", textDecoration: "none", fontWeight: 600 }}
-                  >
-                    {website.replace(/^https?:\/\//, "")}
-                  </a>
-                </div>
-              )}
-
-              {phone && (
-                <span>{phone}</span>
-              )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {profile.type === "startup" && onOpenJobs ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onOpenJobs(profile)}
+                >
+                  <Briefcase data-icon="inline-start" />
+                  Jobs
+                </Button>
+              ) : null}
+              {onSelectListingOnMap ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onSelectListingOnMap(profile)}
+                >
+                  <MapPin data-icon="inline-start" />
+                  View on map
+                </Button>
+              ) : null}
+              {canManageProfile ? (
+                <Button
+                  type="button"
+                  variant={isEditingProfile ? "secondary" : "outline"}
+                  size="sm"
+                  disabled={saving}
+                  onClick={() =>
+                    isEditingProfile
+                      ? cancelProfileEdit()
+                      : setIsEditingProfile(true)
+                  }
+                >
+                  <Pencil data-icon="inline-start" />
+                  {isEditingProfile ? "Cancel" : "Edit profile"}
+                </Button>
+              ) : null}
             </div>
           </div>
+
+          {description ? (
+            <p className="text-sm leading-relaxed break-words">{description}</p>
+          ) : null}
+
+          <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+            {profile.city ? <span>{profile.city}, India</span> : null}
+            {profile.sector ? <span>{profile.sector}</span> : null}
+            {website ? (
+              <a
+                href={
+                  website.startsWith("http") ? website : `https://${website}`
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="text-foreground inline-flex items-center gap-1 font-medium hover:underline"
+              >
+                {website.replace(/^https?:\/\//, "")}
+                <ExternalLink className="size-3" />
+              </a>
+            ) : null}
+            {phone ? <span>{phone}</span> : null}
+          </div>
         </div>
-      </div>
+      </CardHeader>
 
-      {/* EDIT PROFILE FORM (DISPLAYED WHEN EDIT PROFILE IS ACTIVE) */}
       {isEditingProfile ? (
-        <div style={{ padding: "20px", borderTop: "1px solid #E3E3E3", background: "#FFFFFF" }}>
-          <form onSubmit={handleSaveChanges}>
-            {message && (
-              <div
-                role={message.type === "error" ? "alert" : "status"}
-                style={{
-                  padding: "12px 16px",
-                  borderRadius: "10px",
-                  marginBottom: "16px",
-                  background: message.type === "success" ? "#E3E3E3" : "#E3E3E3",
-                  color: message.type === "success" ? "#000000" : "#000000",
-                  fontWeight: 700,
-                  fontSize: "13.5px",
-                }}
+        <CardContent className="border-t p-5">
+          <form onSubmit={handleSaveChanges} className="flex flex-col gap-4">
+            {message ? (
+              <Alert
+                variant={message.type === "error" ? "destructive" : "default"}
               >
-                {message.text}
-              </div>
-            )}
+                <AlertDescription>{message.text}</AlertDescription>
+              </Alert>
+            ) : null}
 
-            <div className="profile-edit-grid" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px", marginBottom: "14px" }}>
-              <div>
-                <label style={{ fontSize: "12px", fontWeight: 800, color: "#757575", letterSpacing: "0.5px" }}>FULL NAME / COMPANY</label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+            <FieldGroup className="gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="studio-name">
+                    Full Name / Company
+                  </FieldLabel>
+                  <Input
+                    id="studio-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="studio-phone">
+                    Phone Number (Optional)
+                  </FieldLabel>
+                  <Input
+                    id="studio-phone"
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                  />
+                  <FieldDescription>
+                    This number is public on your profile.
+                  </FieldDescription>
+                </Field>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="studio-website">
+                    Website / Portfolio URL
+                  </FieldLabel>
+                  <Input
+                    id="studio-website"
+                    type="url"
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="studio-tweet">
+                    X / Twitter URL (Optional)
+                  </FieldLabel>
+                  <Input
+                    id="studio-tweet"
+                    type="url"
+                    value={tweetUrl}
+                    onChange={(e) => setTweetUrl(e.target.value)}
+                    placeholder="https://x.com/username"
+                  />
+                </Field>
+              </div>
+
+              <Field>
+                <FieldLabel htmlFor="studio-description">
+                  Short Bio / Description
+                </FieldLabel>
+                <Textarea
+                  id="studio-description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  rows={3}
                   required
-                  className="input-form-field"
                 />
-              </div>
-              <div>
-                <label style={{ fontSize: "12px", fontWeight: 800, color: "#757575", letterSpacing: "0.5px" }}>PHONE NUMBER (OPTIONAL)</label>
-                <small>This number is public on your profile.</small>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="input-form-field"
-                />
-              </div>
-            </div>
+              </Field>
+            </FieldGroup>
 
-            <div style={{ marginBottom: "14px" }}>
-              <label style={{ fontSize: "12px", fontWeight: 800, color: "#757575", letterSpacing: "0.5px" }}>WEBSITE / PORTFOLIO URL</label>
-              <input
-                type="url"
-                value={website}
-                onChange={(e) => setWebsite(e.target.value)}
-                className="input-form-field"
-              />
-            </div>
-
-            <div style={{ marginBottom: "14px" }}>
-              <label style={{ fontSize: "12px", fontWeight: 800, color: "#757575", letterSpacing: "0.5px" }}>X / TWITTER URL (OPTIONAL)</label>
-              <input
-                type="url"
-                value={tweetUrl}
-                onChange={(e) => setTweetUrl(e.target.value)}
-                className="input-form-field"
-                placeholder="https://x.com/username"
-              />
-            </div>
-
-            <div style={{ marginBottom: "14px" }}>
-              <label style={{ fontSize: "12px", fontWeight: 800, color: "#757575", letterSpacing: "0.5px" }}>SHORT BIO / DESCRIPTION</label>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={3}
-                required
-                className="input-form-field"
-                style={{ fontFamily: "inherit" }}
-              />
-            </div>
-
-
-
-            <div className="profile-edit-actions" style={{ display: "flex", gap: "12px", justifyContent: "space-between", alignItems: "center" }}>
-              {canManageProfile && <button
-                type="submit"
-                disabled={saving}
-                className="btn-solid-emerald"
-              >
-                {saving ? "Saving..." : "Save Settings"}
-              </button>}
-              <button
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              {canManageProfile ? (
+                <Button type="submit" disabled={saving}>
+                  {saving ? <Spinner data-icon="inline-start" /> : null}
+                  {saving ? "Saving..." : "Save Settings"}
+                </Button>
+              ) : null}
+              <Button
                 type="button"
+                variant="destructive"
                 disabled={deletingProfile}
-                onClick={handleDeleteProfile}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "8px",
-                  padding: "10px 18px",
-                  borderRadius: "9999px",
-                  border: "none",
-                  background: "#E3E3E3",
-                  color: "#000000",
-                  fontWeight: 700,
-                  cursor: "pointer",
-                  fontSize: "14px",
-                  boxShadow: "none",
-                }}
+                onClick={() => setConfirmDeleteProfileOpen(true)}
               >
-                <TrashIcon size={16} /> {deletingProfile ? "Deleting…" : "Delete Profile"}
-              </button>
+                <Trash2 data-icon="inline-start" />
+                {deletingProfile ? "Deleting…" : "Delete Profile"}
+              </Button>
             </div>
           </form>
-        </div>
+        </CardContent>
       ) : (
-        <>
-          {/* TWITTER PROFILE NAVIGATION TAB STRIP (LEFT-ALIGNED AT LEFT CORNER) */}
-          <div
-            className="profile-nav-tabs"
-            role="tablist"
-            aria-label={`${name} profile content`}
-            style={{
-              display: "flex",
-              gap: "32px",
-              justifyContent: "flex-start",
-              padding: "0 20px",
-              borderBottom: "1px solid #E3E3E3",
-              background: "transparent",
-            }}
+        <Tabs
+          value={activeTab}
+          onValueChange={(value) => changeStudioTab(value as StudioTab)}
+        >
+          <TabsList
+            variant="line"
+            className="border-border w-full justify-start rounded-none border-t border-b px-4"
           >
-            <button
-              id="profile-tab-posts"
-              role="tab"
-              aria-controls="profile-panel-posts"
-              aria-selected={activeTab === "posts"}
-              tabIndex={activeTab === "posts" ? 0 : -1}
-              type="button"
-              onClick={() => changeStudioTab("posts")}
-              onKeyDown={(event) => handleStudioTabKeyDown(event, "posts")}
-              style={{
-                padding: "12px 0",
-                border: "none",
-                background: "transparent",
-                color: activeTab === "posts" ? "#000000" : "#757575",
-                fontWeight: activeTab === "posts" ? 800 : 600,
-                fontSize: "14.5px",
-                cursor: "pointer",
-                position: "relative",
-                transition: "color 0.15s ease",
-              }}
-            >
-              <span>Posts</span>
-              {activeTab === "posts" && (
-                <span
-                  style={{
-                    position: "absolute",
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: "4px",
-                    background: "#f85900",
-                    borderRadius: "9999px",
-                  }}
-                />
-              )}
-            </button>
+            <TabsTrigger value="posts">Posts</TabsTrigger>
+            <TabsTrigger value="replies">Replies</TabsTrigger>
+          </TabsList>
 
-            <button
-              id="profile-tab-replies"
-              role="tab"
-              aria-controls="profile-panel-replies"
-              aria-selected={activeTab === "replies"}
-              tabIndex={activeTab === "replies" ? 0 : -1}
-              type="button"
-              onClick={() => changeStudioTab("replies")}
-              onKeyDown={(event) => handleStudioTabKeyDown(event, "replies")}
-              style={{
-                padding: "12px 0",
-                border: "none",
-                background: "transparent",
-                color: activeTab === "replies" ? "#000000" : "#757575",
-                fontWeight: activeTab === "replies" ? 800 : 600,
-                fontSize: "14.5px",
-                cursor: "pointer",
-                position: "relative",
-                transition: "color 0.15s ease",
-              }}
-            >
-              <span>Replies</span>
-              {activeTab === "replies" && (
-                <span
-                  style={{
-                    position: "absolute",
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: "4px",
-                    background: "#f85900",
-                    borderRadius: "9999px",
-                  }}
-                />
-              )}
-            </button>
+          <TabsContent value="posts" className="p-0 outline-none">
+            {contentError ? (
+              <div className="p-4">
+                <Alert variant="destructive">
+                  <AlertDescription className="flex items-center justify-between gap-3">
+                    <span>{contentError}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setContentRetry((attempt) => attempt + 1)}
+                    >
+                      Try again
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              </div>
+            ) : postActionError ? (
+              <div className="p-4">
+                <Alert variant="destructive">
+                  <AlertDescription className="flex items-center justify-between gap-3">
+                    <span>{postActionError}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setPostActionError(null)}
+                    >
+                      Dismiss
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              </div>
+            ) : null}
 
-            <button
-              id="profile-tab-articles"
-              role="tab"
-              aria-controls="profile-panel-articles"
-              aria-selected={activeTab === "articles"}
-              tabIndex={activeTab === "articles" ? 0 : -1}
-              type="button"
-              onClick={() => changeStudioTab("articles")}
-              onKeyDown={(event) => handleStudioTabKeyDown(event, "articles")}
-              style={{
-                padding: "12px 0",
-                border: "none",
-                background: "transparent",
-                color: activeTab === "articles" ? "#000000" : "#757575",
-                fontWeight: activeTab === "articles" ? 800 : 600,
-                fontSize: "14.5px",
-                cursor: "pointer",
-                position: "relative",
-                transition: "color 0.15s ease",
-              }}
-            >
-              <span>Articles</span>
-              {activeTab === "articles" && (
-                <span style={{ position: "absolute", bottom: 0, left: 0, right: 0, height: "4px", background: "#f85900", borderRadius: "9999px" }} />
-              )}
-            </button>
-          </div>
-
-          {/* TAB 1: POSTS (TWITTER UNBOXED TIMELINE FEED) */}
-          {activeTab === "posts" && (
-            <div id="profile-panel-posts" role="tabpanel" tabIndex={0} aria-labelledby="profile-tab-posts" className="profile-timeline-feed">
-              {contentError ? (
-                <div className="profile-content-error" role="alert">
-                  <p>{contentError}</p>
-                  <button type="button" onClick={() => setContentRetry((attempt) => attempt + 1)}>Try again</button>
-                </div>
-              ) : postActionError ? (
-                <div className="profile-content-error" role="alert">
-                  <p>{postActionError}</p>
-                  <button type="button" onClick={() => setPostActionError(null)}>Dismiss</button>
-                </div>
-              ) : loadingContent ? (
+            {loadingContent ? (
+              <div className="p-4">
                 <CommunityFeedSkeleton count={2} />
-              ) : profilePosts.length === 0 ? (
+              </div>
+            ) : !contentError && profilePosts.length === 0 ? (
+              <div className="p-4">
                 <EmptyFeedState
-                  title={`No posts published yet`}
+                  title="No posts published yet"
                   description={`No posts have been published by ${name} yet.`}
                 />
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column" }}>
-                  {profilePosts.map((post) => (
-                    <div
-                      key={post.id}
-                      className="timeline-row-item"
-                      style={{ padding: "14px 20px" }}
-                    >
-                      <div
-                        style={{
-                          width: "40px",
-                          height: "40px",
-                          borderRadius: "50%",
-                          background: logoUrl ? "transparent" : "#000000",
-                          color: "#FFFFFF",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: 800,
-                          fontSize: "14px",
-                          flexShrink: 0,
-                          overflow: "hidden",
-                        }}
-                      >
-                        {logoUrl ? <img src={logoUrl} alt={name} loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : profile.initials}
-                      </div>
+              </div>
+            ) : (
+              <div className="divide-border flex flex-col divide-y">
+                {profilePosts.map((post) => (
+                  <div key={post.id} className="flex gap-3 p-4">
+                    <Avatar className="size-10 shrink-0">
+                      {logoUrl ? (
+                        <AvatarImage src={logoUrl} alt={name} />
+                      ) : null}
+                      <AvatarFallback className="font-semibold">
+                        {profile.initials}
+                      </AvatarFallback>
+                    </Avatar>
 
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="profile-post-meta" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px" }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                            <b style={{ fontSize: "14.5px", color: "#000000", fontWeight: 800 }}>{handle.toLowerCase()}</b>
-                            <span style={{ fontSize: "13px", color: "#757575" }}>&bull;</span>
-                            <small style={{ color: "#757575", fontSize: "13px" }}>{new Date(post.created_at).toLocaleDateString()}</small>
-                          </div>
-                          <span className="profile-post-community" style={{ background: "#E3E3E3", color: "#000000", padding: "2px 8px", borderRadius: "6px", fontSize: "11px", fontWeight: 700 }}>
-                            {post.community_name}
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs">
+                          <span className="text-sm font-semibold">
+                            {handle.toLowerCase()}
+                          </span>
+                          <span className="text-muted-foreground">·</span>
+                          <span className="text-muted-foreground">
+                            {new Date(post.created_at).toLocaleDateString()}
                           </span>
                         </div>
+                        <Badge variant="secondary" className="text-[11px]">
+                          {post.community_name}
+                        </Badge>
+                      </div>
 
-                        {editingPostId === post.id ? (
-                          <div style={{ marginTop: "6px" }}>
-                            <textarea
-                              value={editingPostText}
-                              onChange={(e) => setEditingPostText(e.target.value)}
-                              rows={3}
-                              className="input-form-field"
-                              style={{ fontFamily: "inherit" }}
-                            />
-                            <div style={{ display: "flex", gap: "8px", marginTop: "8px", justifyContent: "flex-end" }}>
-                              <button type="button" onClick={() => setEditingPostId(null)} className="btn-outline-pill">
-                                Cancel
-                              </button>
-                              <button type="button" disabled={postActionLoadingId === post.id} onClick={() => void handleSaveEditPost(post.id)} className="btn-solid-emerald">
-                                {postActionLoadingId === post.id ? "Saving…" : "Save"}
-                              </button>
-                            </div>
+                      {editingPostId === post.id ? (
+                        <div className="flex flex-col gap-2 pt-1">
+                          <Textarea
+                            value={editingPostText}
+                            onChange={(e) => setEditingPostText(e.target.value)}
+                            rows={3}
+                          />
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setEditingPostId(null)}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={postActionLoadingId === post.id}
+                              onClick={() => void handleSaveEditPost(post.id)}
+                            >
+                              {postActionLoadingId === post.id ? (
+                                <Spinner data-icon="inline-start" />
+                              ) : null}
+                              {postActionLoadingId === post.id
+                                ? "Saving…"
+                                : "Save"}
+                            </Button>
                           </div>
-                        ) : (
-                          <>
-                            <p style={{ margin: "4px 0 10px 0", fontSize: "14.5px", color: "#000000", lineHeight: "1.5", wordBreak: "break-word" }}>{post.content}</p>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="text-sm leading-relaxed break-words">
+                            {post.content}
+                          </p>
 
-                            {post.image_url && (
-                              <div className="profile-post-media" style={{ marginTop: "8px", marginBottom: "10px", borderRadius: "14px", overflow: "hidden", border: "1px solid rgba(0,0,0,0.06)" }}>
-                                <img src={post.image_url} alt="Post attachment" loading="lazy" decoding="async" style={{ width: "100%", maxHeight: "320px", objectFit: "cover", display: "block" }} />
-                              </div>
-                            )}
+                          {post.image_url ? (
+                            <div className="border-border mt-1 overflow-hidden rounded-xl border">
+                              <img
+                                src={post.image_url}
+                                alt="Post attachment"
+                                loading="lazy"
+                                decoding="async"
+                                className="max-h-80 w-full object-cover"
+                              />
+                            </div>
+                          ) : null}
 
-                            <div style={{ display: "flex", gap: "16px", alignItems: "center", justifyContent: "flex-end", marginTop: "8px" }}>
-                              <button
+                          {canManageProfile ? (
+                            <div className="flex items-center justify-end gap-1 pt-1">
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="xs"
                                 disabled={postActionLoadingId === post.id}
                                 onClick={() => {
                                   setEditingPostId(post.id);
                                   setEditingPostText(post.content);
                                 }}
-                                style={{ display: "inline-flex", alignItems: "center", gap: "4px", border: "none", background: "transparent", color: "#757575", fontWeight: 600, fontSize: "12.5px", cursor: "pointer" }}
                               >
-                                <EditIcon size={14} /> Edit
-                              </button>
-                              <button
+                                <Pencil data-icon="inline-start" />
+                                Edit
+                              </Button>
+                              <Button
                                 type="button"
+                                variant="ghost"
+                                size="xs"
+                                className="text-destructive hover:text-destructive"
                                 disabled={postActionLoadingId === post.id}
-                                onClick={() => handleDeletePost(post.id)}
-                                style={{ display: "inline-flex", alignItems: "center", gap: "4px", border: "none", background: "transparent", color: "#000000", fontWeight: 600, fontSize: "12.5px", cursor: "pointer" }}
+                                onClick={() => setConfirmDeletePostId(post.id)}
                               >
-                                <TrashIcon size={14} /> {postActionLoadingId === post.id ? "Deleting…" : "Delete"}
-                              </button>
+                                <Trash2 data-icon="inline-start" />
+                                {postActionLoadingId === post.id
+                                  ? "Deleting…"
+                                  : "Delete"}
+                              </Button>
                             </div>
-                          </>
-                        )}
-                      </div>
+                          ) : null}
+                        </>
+                      )}
                     </div>
-                  ))}
-                  {hasMorePosts && (
-                    <>
-                      {moreContentError && <div className="profile-content-error" role="alert"><p>{moreContentError}</p><button type="button" disabled={loadingMoreContent} onClick={() => void loadMoreProfileContent("posts")}>Try again</button></div>}
-                      <button type="button" className="btn-outline-pill" disabled={loadingMoreContent} onClick={() => void loadMoreProfileContent("posts")} style={{ alignSelf: "center", margin: "16px 0 24px" }}>
-                        {loadingMoreContent ? "Loading…" : "Load more posts"}
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+                  </div>
+                ))}
 
-          {/* TAB 2: REPLIES (TWITTER UNBOXED TIMELINE FEED) */}
-          {activeTab === "replies" && (
-            <div id="profile-panel-replies" role="tabpanel" tabIndex={0} aria-labelledby="profile-tab-replies" className="profile-replies-feed">
-              {contentError ? (
-                <div className="profile-content-error" role="alert">
-                  <p>{contentError}</p>
-                  <button type="button" onClick={() => setContentRetry((attempt) => attempt + 1)}>Try again</button>
-                </div>
-              ) : loadingContent ? (
-                <div style={{ padding: "32px", textAlign: "center", color: "#757575" }}>Loading replies...</div>
-              ) : profileReplies.length === 0 ? (
-                <div style={{ padding: "40px 20px", textAlign: "center", color: "#757575", fontSize: "14.5px" }}>
-                  No replies published yet by {name}.
-                </div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column" }}>
-                  {profileReplies.map((reply) => (
-                    <div key={reply.id} className="timeline-row-item" style={{ padding: "14px 20px" }}>
-                      <div style={{ width: "36px", height: "36px", borderRadius: "50%", background: logoUrl ? "transparent" : "#000000", color: "#FFFFFF", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: "13px", flexShrink: 0, overflow: "hidden" }}>
-                        {logoUrl ? <img src={logoUrl} alt={name} loading="lazy" decoding="async" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : profile.initials}
+                {hasMorePosts ? (
+                  <div className="flex flex-col items-center gap-2 p-4">
+                    {moreContentError ? (
+                      <Alert variant="destructive">
+                        <AlertDescription className="flex items-center justify-between gap-2">
+                          <span>{moreContentError}</span>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={loadingMoreContent}
+                            onClick={() => void loadMoreProfileContent("posts")}
+                          >
+                            Try again
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={loadingMoreContent}
+                      onClick={() => void loadMoreProfileContent("posts")}
+                    >
+                      {loadingMoreContent ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
+                      {loadingMoreContent ? "Loading…" : "Load more posts"}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="replies" className="p-0 outline-none">
+            {contentError ? (
+              <div className="p-4">
+                <Alert variant="destructive">
+                  <AlertDescription className="flex items-center justify-between gap-3">
+                    <span>{contentError}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setContentRetry((attempt) => attempt + 1)}
+                    >
+                      Try again
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              </div>
+            ) : loadingContent ? (
+              <div className="p-4">
+                <CommunityFeedSkeleton count={2} />
+              </div>
+            ) : profileReplies.length === 0 ? (
+              <div className="p-4">
+                <Empty className="border-border bg-card rounded-xl border p-8">
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon">
+                      <MessageSquare />
+                    </EmptyMedia>
+                    <EmptyTitle>No replies yet</EmptyTitle>
+                    <EmptyDescription>
+                      No replies published yet by {name}.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              </div>
+            ) : (
+              <div className="divide-border flex flex-col divide-y">
+                {profileReplies.map((reply) => (
+                  <div key={reply.id} className="flex gap-3 p-4">
+                    <Avatar className="size-9 shrink-0">
+                      {logoUrl ? (
+                        <AvatarImage src={logoUrl} alt={name} />
+                      ) : null}
+                      <AvatarFallback className="text-xs font-semibold">
+                        {profile.initials}
+                      </AvatarFallback>
+                    </Avatar>
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex items-center gap-1.5 text-xs">
+                        <span className="font-semibold">
+                          {handle.toLowerCase()}
+                        </span>
+                        <span className="text-muted-foreground">·</span>
+                        <span className="text-muted-foreground">
+                          {new Date(reply.created_at).toLocaleDateString()}
+                        </span>
                       </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "2px" }}>
-                          <b style={{ fontSize: "14px", color: "#000000", fontWeight: 800 }}>{handle.toLowerCase()}</b>
-                          <span style={{ fontSize: "13px", color: "#757575" }}>&bull;</span>
-                          <small style={{ color: "#757575", fontSize: "13px" }}>{new Date(reply.created_at).toLocaleDateString()}</small>
-                        </div>
-                        <p style={{ margin: "2px 0 0 0", fontSize: "14.5px", color: "#000000", lineHeight: "1.5" }}>{reply.content}</p>
-                      </div>
+                      <p className="text-sm leading-relaxed">{reply.content}</p>
                     </div>
-                  ))}
-                  {hasMoreReplies && (
-                    <>
-                      {moreContentError && <div className="profile-content-error" role="alert"><p>{moreContentError}</p><button type="button" disabled={loadingMoreContent} onClick={() => void loadMoreProfileContent("replies")}>Try again</button></div>}
-                      <button type="button" className="btn-outline-pill" disabled={loadingMoreContent} onClick={() => void loadMoreProfileContent("replies")} style={{ alignSelf: "center", margin: "16px 0 24px" }}>
-                        {loadingMoreContent ? "Loading…" : "Load more replies"}
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+                  </div>
+                ))}
 
-          {activeTab === "articles" && (
-            <div id="profile-panel-articles" role="tabpanel" tabIndex={0} aria-labelledby="profile-tab-articles">
-              <ProfileArticles key={profile.id} profile={profile} canManageArticles={canManageArticles} />
-            </div>
-          )}
-        </>
+                {hasMoreReplies ? (
+                  <div className="flex flex-col items-center gap-2 p-4">
+                    {moreContentError ? (
+                      <Alert variant="destructive">
+                        <AlertDescription className="flex items-center justify-between gap-2">
+                          <span>{moreContentError}</span>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={loadingMoreContent}
+                            onClick={() =>
+                              void loadMoreProfileContent("replies")
+                            }
+                          >
+                            Try again
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={loadingMoreContent}
+                      onClick={() => void loadMoreProfileContent("replies")}
+                    >
+                      {loadingMoreContent ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
+                      {loadingMoreContent ? "Loading…" : "Load more replies"}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
       )}
-    </div>
+
+      <AlertDialog
+        open={confirmDeleteProfileOpen}
+        onOpenChange={setConfirmDeleteProfileOpen}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {profile.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes the listing from The Startup Map and
+              cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingProfile}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deletingProfile}
+              onClick={() => void executeDeleteProfile()}
+            >
+              {deletingProfile ? "Deleting…" : "Delete listing"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={Boolean(confirmDeletePostId)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeletePostId(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete post?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes the post from the community feed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={Boolean(postActionLoadingId)}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={Boolean(postActionLoadingId)}
+              onClick={() => {
+                if (confirmDeletePostId) {
+                  void executeDeletePost(confirmDeletePostId);
+                }
+              }}
+            >
+              {postActionLoadingId ? "Deleting…" : "Delete post"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </Card>
   );
 }

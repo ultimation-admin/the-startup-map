@@ -1,5 +1,4 @@
-export type ListingType = "startup" | "vc" | "person";
-export type ListingDraft = { name: string; type: ListingType; city: string; description?: string };
+import type { ListingType } from "./db";
 
 export async function geocodeIndia(query: string) {
   const params = new URLSearchParams({ q: query, format: "jsonv2", limit: "1", countrycodes: "in" });

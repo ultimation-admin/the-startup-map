@@ -1,6 +1,15 @@
 "use client";
 
-import React from "react";
+import { Inbox } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 
 interface EmptyFeedStateProps {
   title?: string;
@@ -12,31 +21,46 @@ interface EmptyFeedStateProps {
 }
 
 export function EmptyFeedState({
-  title = "No posts in this feed yet",
-  description = "Be the first to share startup updates, ask questions, or introduce your journey with the community.",
-  actionLabel = "Create a post",
+  title = "No posts yet",
+  description = "When builders and founders share updates, they will show up here.",
+  actionLabel,
   onAction,
   secondaryActionLabel,
   onSecondaryAction,
 }: EmptyFeedStateProps) {
   return (
-    <div className="empty-feed-container" role="region" aria-label="Empty feed state">
-      <h3 className="empty-feed-title">{title}</h3>
-      <p className="empty-feed-description">{description}</p>
-
-      <div className="empty-feed-actions">
-        {onAction && (
-          <button type="button" className="empty-feed-primary-btn" onClick={onAction}>
-            <span>{actionLabel}</span>
-          </button>
-        )}
-
-        {onSecondaryAction && secondaryActionLabel && (
-          <button type="button" className="empty-feed-secondary-btn" onClick={onSecondaryAction}>
-            <span>{secondaryActionLabel}</span>
-          </button>
-        )}
-      </div>
-    </div>
+    <Empty className="border-border bg-card my-4 rounded-xl border p-8">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Inbox />
+        </EmptyMedia>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>{description}</EmptyDescription>
+      </EmptyHeader>
+      {(actionLabel && onAction) ||
+      (secondaryActionLabel && onSecondaryAction) ? (
+        <EmptyContent>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {actionLabel && onAction ? (
+              <Button type="button" onClick={onAction} size="sm">
+                {actionLabel}
+              </Button>
+            ) : null}
+            {secondaryActionLabel && onSecondaryAction ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onSecondaryAction}
+                size="sm"
+              >
+                {secondaryActionLabel}
+              </Button>
+            ) : null}
+          </div>
+        </EmptyContent>
+      ) : null}
+    </Empty>
   );
 }
+
+export default EmptyFeedState;

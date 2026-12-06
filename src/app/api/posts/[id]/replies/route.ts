@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth, currentUser } from "@clerk/nextjs/server";
-import { createPostReply, deletePostReply, fetchUserListings, notifyPostOwner, upsertUserProfile } from "@/lib/db";
+import { createPostReply, deletePostReply, fetchUserProfile, notifyPostOwner } from "@/lib/db";
 import { d1Query, d1QueryFirst } from "@/lib/d1";
 import { getPublicMediaUrl } from "@/lib/r2";
 import { rateLimitRequest } from "@/lib/requestRateLimit";
+import { readJsonBody } from "@/lib/requestBody";
+import { isAccountProfileReady } from "@/lib/profileReadiness";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -70,72 +72,50 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const rateLimitResponse = await rateLimitRequest(req, "USER_WRITE_LIMITER", "reply-create", user.id);
+    if (rateLimitResponse) return rateLimitResponse;
+    if (!id || id.length > 128) return NextResponse.json({ error: "Post not found" }, { status: 404 });
+    const post = await d1QueryFirst<{ id: string }>("SELECT id FROM community_posts WHERE id = ? LIMIT 1", [id]);
+    if (!post) return NextResponse.json({ error: "Post not found" }, { status: 404 });
 
-    const body = await req.json();
-    const { content, parent_reply_id, reply_to_user } = body;
+    const parsedBody = await readJsonBody(req, 16 * 1024);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.body as Record<string, unknown>;
+    const { content, parent_reply_id } = body || {};
 
     const trimmedContent = typeof content === "string" ? content.trim() : "";
-    if (!trimmedContent) {
-      return NextResponse.json({ error: "Content is required" }, { status: 400 });
+    if (!trimmedContent || trimmedContent.length > 4000) {
+      return NextResponse.json({ error: "Reply content must be between 1 and 4,000 characters." }, { status: 400 });
     }
 
-    // Ensure user profile exists in profiles table
-    const userEmail = user.emailAddresses?.[0]?.emailAddress || "";
-    const fullName = `${user.firstName || ""} ${user.lastName || ""}`.trim() || undefined;
-    await upsertUserProfile({
-      id: user.id,
-      email: userEmail,
-      full_name: fullName,
-      avatar_url: user.imageUrl || undefined,
-    });
-
-    const userListings = await fetchUserListings(user.id);
-    let userName = "";
-    let userInitials = "FO";
-    let userAvatar = user.imageUrl || undefined;
-
-    if (userListings.length > 0) {
-      const activeProfile = userListings[0];
-      const isPerson =
-        activeProfile.type === "person" ||
-        activeProfile.type.toLowerCase().includes("person") ||
-        activeProfile.type.toLowerCase().includes("people");
-      const rawSlug =
-        activeProfile.slug ||
-        activeProfile.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-      userName = (isPerson ? `p/${rawSlug}` : `s/${rawSlug}`).toLowerCase();
-      userInitials = (activeProfile.name.substring(0, 2) || "FO").toUpperCase();
-      userAvatar = activeProfile.logo_url || userAvatar;
-    } else {
-      // Graceful fallback for authenticated users who haven't created a map listing yet
-      const fallbackName = fullName || user.username || "founder";
-      const rawSlug = (user.username || user.firstName || "founder")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)/g, "");
-      userName = `p/${rawSlug || "founder"}`;
-      userInitials = (fallbackName.substring(0, 2) || "FO").toUpperCase();
+    const profile = await fetchUserProfile(user.id);
+    if (!isAccountProfileReady(profile)) {
+      return NextResponse.json({ error: "PROFILE_SETUP_REQUIRED", message: "Complete your account profile before replying." }, { status: 403 });
     }
+    const displayName = profile.full_name?.trim() || profile.username;
+    const userName = `${profile.profile_type === "person" ? "p" : "s"}/${profile.username}`;
+    const userInitials = displayName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "U";
+    const userAvatar = profile.avatar_url || undefined;
 
     const cleanParentReplyId =
-      parent_reply_id && String(parent_reply_id).trim() !== "" && String(parent_reply_id).trim() !== "null" && String(parent_reply_id).trim() !== "undefined"
+      typeof parent_reply_id === "string" && parent_reply_id.trim() !== "" && parent_reply_id.trim() !== "null" && parent_reply_id.trim() !== "undefined"
         ? String(parent_reply_id).trim()
         : undefined;
+    if (cleanParentReplyId && cleanParentReplyId.length > 128) {
+      return NextResponse.json({ error: "Reply target is invalid." }, { status: 400 });
+    }
 
+    let replyToUser: string | undefined;
     if (cleanParentReplyId) {
-      const parentReply = await d1QueryFirst<{ id: string; post_id: string }>(
-        "SELECT id, post_id FROM post_replies WHERE id = ? LIMIT 1",
+      const parentReply = await d1QueryFirst<{ id: string; post_id: string; user_name: string }>(
+        "SELECT id, post_id, user_name FROM post_replies WHERE id = ? LIMIT 1",
         [cleanParentReplyId]
       );
       if (!parentReply || parentReply.post_id !== id) {
         return NextResponse.json({ error: "The reply target is no longer available." }, { status: 400 });
       }
+      replyToUser = parentReply.user_name;
     }
-
-    const cleanReplyToUser =
-      reply_to_user && String(reply_to_user).trim() !== "" && String(reply_to_user).trim() !== "null" && String(reply_to_user).trim() !== "undefined"
-        ? String(reply_to_user).trim().replace(/^@/, "")
-        : undefined;
 
     const reply = await createPostReply({
       post_id: id,
@@ -145,10 +125,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       user_initials: userInitials,
       content: trimmedContent,
       parent_reply_id: cleanParentReplyId,
-      reply_to_user: cleanReplyToUser,
+      reply_to_user: replyToUser,
     });
 
-    await notifyPostOwner(id, user.id, userName, userAvatar, "reply");
+    try {
+      await notifyPostOwner(id, user.id, userName, userAvatar, "reply");
+    } catch (notificationError) {
+      console.error("POST /api/posts/[id]/replies notification failed:", notificationError);
+    }
     return NextResponse.json({ reply }, { status: 201 });
   } catch (error) {
     console.error("POST /api/posts/[id]/replies error:", error);
@@ -163,11 +147,21 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const rateLimitResponse = await rateLimitRequest(req, "USER_WRITE_LIMITER", "reply-delete", user.id);
+    if (rateLimitResponse) return rateLimitResponse;
 
     const { searchParams } = new URL(req.url);
     const replyId = searchParams.get("replyId");
     if (!replyId) {
       return NextResponse.json({ error: "replyId is required" }, { status: 400 });
+    }
+
+    const reply = await d1QueryFirst<{ post_id: string }>(
+      "SELECT post_id FROM post_replies WHERE id = ? LIMIT 1",
+      [replyId]
+    );
+    if (!reply || reply.post_id !== postId) {
+      return NextResponse.json({ error: "Reply not found" }, { status: 404 });
     }
 
     const success = await deletePostReply(replyId, user.id);

@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { NextRequest, NextResponse } from "next/server";
-import { getR2Object } from "@/lib/r2";
+import { getR2Object, normalizeR2MediaKey } from "@/lib/r2";
 import { rateLimitRequest } from "@/lib/requestRateLimit";
 
 export async function GET(
@@ -18,9 +18,8 @@ export async function GET(
     const url = new URL(req.url);
     const searchKey = url.searchParams.get("key");
 
-    const finalKey = (searchKey || keyPath).replace(/^\/+/, "");
-
-    if (!finalKey || finalKey.includes("..") || finalKey.startsWith(".")) {
+    const finalKey = normalizeR2MediaKey(searchKey || keyPath);
+    if (!finalKey) {
       return NextResponse.json({ error: "Invalid key parameter" }, { status: 400 });
     }
 
@@ -36,7 +35,7 @@ export async function GET(
       "Content-Type": contentType,
       "Cache-Control": "public, max-age=31536000, immutable",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline';",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     });
     if (object.ContentLength !== undefined) headers.set("Content-Length", String(object.ContentLength));
     if (object.ETag) headers.set("ETag", object.ETag);
@@ -44,9 +43,8 @@ export async function GET(
     headers.set("Accept-Ranges", "bytes");
     if (object.ContentRange) headers.set("Content-Range", object.ContentRange);
 
-    // Force download disposition for SVGs and PDFs to prevent stored XSS execution in app origin
-    if (contentType === "image/svg+xml" || contentType === "application/pdf") {
-      headers.set("Content-Disposition", 'attachment; filename="download"');
+    if (contentType === "application/pdf") {
+      headers.set("Content-Disposition", 'attachment; filename="document.pdf"');
     } else {
       headers.set("Content-Disposition", "inline");
     }

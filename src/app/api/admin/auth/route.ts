@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import crypto from "node:crypto";
+import { rateLimitRequest } from "@/lib/requestRateLimit";
+import { readJsonBody } from "@/lib/requestBody";
 
 export async function POST(req: NextRequest) {
   try {
@@ -8,6 +10,8 @@ export async function POST(req: NextRequest) {
     if (!userId) {
       return NextResponse.json({ error: "Unauthorized access" }, { status: 401 });
     }
+    const rateLimitResponse = await rateLimitRequest(req, "USER_WRITE_LIMITER", "admin-passkey", userId);
+    if (rateLimitResponse) return rateLimitResponse;
 
     const configuredPasskey = process.env.ADMIN_PASSKEY?.trim();
     if (!configuredPasskey || configuredPasskey.length < 8) {
@@ -17,10 +21,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
-    const passkey = (body.passkey || "").trim();
+    const parsedBody = await readJsonBody(req, 16 * 1024);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.body as Record<string, unknown>;
+    const passkey = typeof body.passkey === "string" ? body.passkey.trim() : "";
 
-    if (!passkey) {
+    if (!passkey || passkey.length > 256) {
       return NextResponse.json({ error: "Passkey parameter required" }, { status: 400 });
     }
 

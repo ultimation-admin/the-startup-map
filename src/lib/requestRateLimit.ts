@@ -4,7 +4,7 @@ type RateLimitBinding = {
   limit: (options: { key: string }) => Promise<{ success: boolean }>;
 };
 
-type LimiterName = "PUBLIC_READ_LIMITER" | "MEDIA_READ_LIMITER";
+type LimiterName = "PUBLIC_READ_LIMITER" | "MEDIA_READ_LIMITER" | "USER_WRITE_LIMITER";
 
 /**
  * Use Cloudflare's location-local rate limiter at the edge. Local Next dev has
@@ -34,8 +34,10 @@ export async function rateLimitRequest(
     }
 
     // Cloudflare sets this header at the edge; do not trust arbitrary forwarded
-    // IP headers as a substitute in production.
-    const clientIp = authenticatedUserId ? "" : request.headers.get("cf-connecting-ip");
+    // IP headers as a substitute in production. In development, fall back to localhost.
+    const clientIp = authenticatedUserId
+      ? ""
+      : (request.headers.get("cf-connecting-ip") || (process.env.NODE_ENV !== "production" ? "127.0.0.1" : null));
     if (!authenticatedUserId && !clientIp) {
       return NextResponse.json(
         { error: "Request protection is temporarily unavailable." },

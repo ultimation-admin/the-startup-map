@@ -9,11 +9,16 @@ export async function compressImageFile(
   maxDimension = 1600,
   quality = 0.82
 ): Promise<File> {
-  // Pass non-image types (SVG, GIF, PDF, video) as-is
+  // Pass non-image types (SVG, GIF, PDF, video, ICO) as-is
+  const lowerType = file.type.toLowerCase();
+  const lowerName = file.name.toLowerCase();
   if (
-    !file.type.startsWith("image/") ||
-    file.type === "image/svg+xml" ||
-    file.type === "image/gif"
+    !lowerType.startsWith("image/") ||
+    lowerType === "image/svg+xml" ||
+    lowerType === "image/gif" ||
+    lowerType === "image/x-icon" ||
+    lowerType === "image/vnd.microsoft.icon" ||
+    lowerName.endsWith(".ico")
   ) {
     return file;
   }

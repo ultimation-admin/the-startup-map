@@ -1,10 +1,24 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
+import { Check } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 
 interface FeedOnboardingModalProps {
   isOpen: boolean;
-  userId: string;
+  userId?: string;
   onComplete: (selectedInterests: string[], joinedCommunities: string[]) => void;
   onDismiss: () => void;
 }
@@ -33,12 +47,16 @@ export const DEFAULT_COMMUNITIES = [
   { id: "hiring", name: "/hiring", desc: "Early stage startup hiring & job posts" },
 ];
 
-export function FeedOnboardingModal({ isOpen, userId, onComplete, onDismiss }: FeedOnboardingModalProps) {
+export function FeedOnboardingModal({
+  isOpen,
+  userId,
+  onComplete,
+  onDismiss,
+}: FeedOnboardingModalProps) {
   const [step, setStep] = useState<1 | 2>(1);
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
   const [joinedCommunities, setJoinedCommunities] = useState<string[]>([]);
   const [communitiesList, setCommunitiesList] = useState(DEFAULT_COMMUNITIES);
-  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     fetch("/api/communities")
@@ -46,36 +64,16 @@ export function FeedOnboardingModal({ isOpen, userId, onComplete, onDismiss }: F
       .then((data) => {
         const list = Array.isArray(data) ? data : data.communities || [];
         if (list.length > 0) {
-          const formatted = list.map((c: any) => ({
-            id: c.id,
+          const formatted = list.map((c: { id?: string; slug?: string; name: string; description?: string }) => ({
+            id: c.id || c.slug || c.name.toLowerCase().replace(/[^a-z0-9]/g, ""),
             name: c.name.startsWith("/") ? c.name : `/${c.name}`,
-            desc: c.description || "Startup ecosystem community",
+            desc: c.description || `Follow discussions in ${c.name}`,
           }));
           setCommunitiesList(formatted);
         }
       })
       .catch(() => {});
   }, []);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    dialogRef.current?.focus();
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onDismiss();
-      if (event.key === "Tab" && dialogRef.current) {
-        const focusable = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
-        if (!focusable.length) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onDismiss]);
-
-  if (!isOpen) return null;
 
   const toggleInterest = (id: string) => {
     setSelectedInterests((prev) =>
@@ -89,140 +87,155 @@ export function FeedOnboardingModal({ isOpen, userId, onComplete, onDismiss }: F
     );
   };
 
-  const canProceedStep1 = true;
-  const canFinishStep2 = true;
-
   const handleFinish = () => {
-    if (!canFinishStep2) return;
     if (typeof window !== "undefined" && userId) {
       localStorage.setItem(`startupmap_feed_onboarded_${userId}`, "true");
-      localStorage.setItem(`startupmap_interests_${userId}`, JSON.stringify(selectedInterests));
-      localStorage.setItem(`startupmap_communities_${userId}`, JSON.stringify(joinedCommunities));
+      localStorage.setItem(
+        `startupmap_interests_${userId}`,
+        JSON.stringify(selectedInterests)
+      );
+      localStorage.setItem(
+        `startupmap_communities_${userId}`,
+        JSON.stringify(joinedCommunities)
+      );
     }
     onComplete(selectedInterests, joinedCommunities);
   };
 
   return (
-    <div className="onboarding-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onDismiss(); }}>
-      <div className="onboarding-modal-card" ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="onboarding-title" aria-describedby="onboarding-description" tabIndex={-1}>
-        <button type="button" className="onboarding-dismiss-btn" onClick={onDismiss} aria-label="Close feed setup">×</button>
-        {/* STEP INDICATOR HEADER */}
-        <div className="onboarding-modal-header">
-          <div className="onboarding-step-pills">
-            <span className="step-pill active">
-              {step === 1 ? "Step 1 of 2" : "Step 2 of 2"}
-            </span>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onDismiss();
+      }}
+    >
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <div className="flex items-center gap-2 pr-6">
+            <Badge variant="default">Step {step} of 2</Badge>
+            <Badge variant="outline">Feed preferences</Badge>
           </div>
+          <DialogTitle>
+            {step === 1
+              ? "What do you want to see on your feed?"
+              : "Join communities to follow discussions"}
+          </DialogTitle>
+          <DialogDescription>
+            {step === 1
+              ? "Pick any topics you like to personalize your feed. You can change these later."
+              : "Join any communities you want to follow. This step is optional."}
+          </DialogDescription>
+        </DialogHeader>
 
-          <span className="twitter-x-badge">FEED PREFERENCES</span>
+        <div className="flex items-center justify-between">
+          <Badge variant="secondary">
+            {step === 1
+              ? selectedInterests.length
+                ? `${selectedInterests.length} topics selected`
+                : "No topics selected"
+              : joinedCommunities.length
+              ? `${joinedCommunities.length} communities joined`
+              : "No communities joined"}
+          </Badge>
         </div>
 
-        {/* STEP 1: CHOOSE INTERESTS */}
-        {step === 1 && (
-          <div className="onboarding-step-body">
-            <h2 id="onboarding-title" className="onboarding-title">What do you want to see on your feed?</h2>
-            <p id="onboarding-description" className="onboarding-subtitle">
-              Pick any topics you like to personalize your feed. You can change these later.
-            </p>
-
-            <div className="interest-counter-bar">
-              <span className={`count-badge ${canProceedStep1 ? "ready" : ""}`}>
-                {selectedInterests.length ? `${selectedInterests.length} topics selected` : "No topics selected"}
-              </span>
-            </div>
-
-            <div className="interests-grid">
+        <ScrollArea className="max-h-[48vh] pr-3">
+          {step === 1 ? (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {INTEREST_TOPICS.map((topic, index) => {
                 const isSelected = selectedInterests.includes(topic.id);
                 return (
                   <button
                     key={topic.id}
                     type="button"
-                    className={`interest-chip-btn ${isSelected ? "selected" : ""}`}
                     onClick={() => toggleInterest(topic.id)}
+                    className={cn(
+                      "flex items-center gap-3 rounded-xl border p-3 text-left transition-colors",
+                      isSelected
+                        ? "border-primary bg-primary/5"
+                        : "border-border bg-card hover:bg-muted/50"
+                    )}
                   >
-                    <span className="chip-index" aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-                    <div className="chip-text">
-                      <b>{topic.label}</b>
-                      <small>{topic.desc}</small>
+                    <span className="text-muted-foreground font-mono text-xs font-semibold">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="truncate text-sm font-semibold">
+                        {topic.label}
+                      </span>
+                      <span className="text-muted-foreground truncate text-xs">
+                        {topic.desc}
+                      </span>
                     </div>
-                    <span className="chip-selection-state">{isSelected ? "Selected" : ""}</span>
+                    {isSelected ? (
+                      <Check className="text-primary size-4 shrink-0" />
+                    ) : null}
                   </button>
                 );
               })}
             </div>
-
-            <div className="onboarding-footer">
-              <button
-                type="button"
-                className="onboarding-primary-btn"
-                disabled={!canProceedStep1}
-                onClick={() => setStep(2)}
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* STEP 2: JOIN COMMUNITIES */}
-        {step === 2 && (
-          <div className="onboarding-step-body">
-            <h2 id="onboarding-title" className="onboarding-title">Join communities to follow discussions</h2>
-            <p id="onboarding-description" className="onboarding-subtitle">
-              Join any communities you want to follow. This step is optional.
-            </p>
-
-            <div className="interest-counter-bar">
-              <span className={`count-badge ${canFinishStep2 ? "ready" : ""}`}>
-                {joinedCommunities.length ? `${joinedCommunities.length} communities joined` : "No communities joined"}
-              </span>
-            </div>
-
-            <div className="communities-onboarding-grid">
+          ) : (
+            <div className="flex flex-col gap-2.5">
               {communitiesList.map((c) => {
                 const isJoined = joinedCommunities.includes(c.id);
                 return (
-                  <div key={c.id} className={`onboarding-community-card ${isJoined ? "joined" : ""}`}>
-                    <div className="community-card-info">
-                      <b>{c.name}</b>
-                      <p>{c.desc}</p>
-                    </div>
-                    <button
-                      type="button"
-                      className={`join-action-btn ${isJoined ? "active" : ""}`}
-                      onClick={() => toggleCommunity(c.id)}
-                    >
-                      {isJoined ? (
-                        "Joined"
-                      ) : (
-                        "+ Join"
-                      )}
-                    </button>
-                  </div>
+                  <Card key={c.id} className="py-3">
+                    <CardContent className="flex items-center justify-between gap-3 px-4">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <span className="truncate text-sm font-semibold">
+                          {c.name}
+                        </span>
+                        <span className="text-muted-foreground truncate text-xs">
+                          {c.desc}
+                        </span>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={isJoined ? "default" : "outline"}
+                        onClick={() => toggleCommunity(c.id)}
+                      >
+                        {isJoined ? "Joined" : "Join"}
+                      </Button>
+                    </CardContent>
+                  </Card>
                 );
               })}
             </div>
+          )}
+        </ScrollArea>
 
-            <div className="onboarding-footer dual-buttons">
-              <button
+        <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
+          {step === 1 ? (
+            <>
+              <Button type="button" variant="ghost" onClick={onDismiss}>
+                Skip for now
+              </Button>
+              <Button type="button" onClick={() => setStep(2)}>
+                Next
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
                 type="button"
-                className="onboarding-secondary-btn"
+                variant="outline"
                 onClick={() => setStep(1)}
               >
-                ← Back
-              </button>
-              <button type="button" className="onboarding-secondary-btn" onClick={onDismiss}>
-                Skip for now
-              </button>
-              <button type="button" className="onboarding-primary-btn" onClick={handleFinish}>
-                Finish setup
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+                Back
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="ghost" onClick={onDismiss}>
+                  Cancel
+                </Button>
+                <Button type="button" onClick={handleFinish}>
+                  Save & Continue
+                </Button>
+              </div>
+            </>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
-

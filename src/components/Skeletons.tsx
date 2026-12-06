@@ -1,38 +1,27 @@
-import React from "react";
+"use client";
+
+import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 
 export function CommunityFeedSkeleton({ count = 3 }: { count?: number }) {
   return (
-    <div className="community-feed-skeleton" style={{ display: "flex", flexDirection: "column" }}>
+    <div className="flex flex-col gap-3" aria-hidden="true">
       {Array.from({ length: count }).map((_, i) => (
-        <div
-          key={i}
-          style={{
-            background: "transparent",
-            padding: "16px 20px",
-            borderBottom: "1px solid rgba(0, 0, 0, 0.06)",
-          }}
-        >
-          {/* Header row */}
-          <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "12px" }}>
-            <div className="skeleton-pulse" style={{ width: "40px", height: "40px", borderRadius: "50%" }} />
-            <div style={{ display: "flex", flexDirection: "column", gap: "6px", flex: 1 }}>
-              <div className="skeleton-pulse" style={{ width: "120px", height: "14px" }} />
-              <div className="skeleton-pulse" style={{ width: "80px", height: "10px" }} />
+        <Card key={i} className="py-4">
+          <CardContent className="flex flex-col gap-3 px-4">
+            <div className="flex items-center gap-3">
+              <Skeleton className="size-10 rounded-full" />
+              <div className="flex flex-col gap-1.5">
+                <Skeleton className="h-3.5 w-32" />
+                <Skeleton className="h-3 w-20" />
+              </div>
             </div>
-            <div className="skeleton-pulse" style={{ width: "70px", height: "20px", borderRadius: "9999px" }} />
-          </div>
-
-          {/* Post Content Lines */}
-          <div className="skeleton-pulse" style={{ width: "100%", height: "14px", marginBottom: "8px" }} />
-          <div className="skeleton-pulse" style={{ width: "75%", height: "14px", marginBottom: "16px" }} />
-
-          {/* Action Row */}
-          <div style={{ display: "flex", gap: "16px" }}>
-            <div className="skeleton-pulse" style={{ width: "50px", height: "24px", borderRadius: "6px" }} />
-            <div className="skeleton-pulse" style={{ width: "50px", height: "24px", borderRadius: "6px" }} />
-            <div className="skeleton-pulse" style={{ width: "50px", height: "24px", borderRadius: "6px" }} />
-          </div>
-        </div>
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-3.5 w-full" />
+              <Skeleton className="h-3.5 w-4/5" />
+            </div>
+          </CardContent>
+        </Card>
       ))}
     </div>
   );
@@ -40,65 +29,47 @@ export function CommunityFeedSkeleton({ count = 3 }: { count?: number }) {
 
 export function ProfileStudioSkeleton() {
   return (
-    <div className="profile-studio-skeleton" role="status" aria-label="Loading profile">
-      <div className="profile-studio-skeleton-header">
-        <div className="skeleton-pulse profile-studio-skeleton-back" />
-        <div className="skeleton-pulse profile-studio-skeleton-title" />
-      </div>
-      <div className="profile-studio-skeleton-hero">
-        <div className="skeleton-pulse profile-studio-skeleton-avatar" />
-        <div className="profile-studio-skeleton-identity">
-          <div className="skeleton-pulse profile-studio-skeleton-name" />
-          <div className="skeleton-pulse profile-studio-skeleton-handle" />
-          <div className="profile-studio-skeleton-actions">
-            <div className="skeleton-pulse" />
-            <div className="skeleton-pulse" />
-          </div>
+    <Card className="p-6" aria-hidden="true">
+      <div className="flex items-center gap-4">
+        <Skeleton className="size-16 rounded-full" />
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-5 w-44" />
+          <Skeleton className="h-3.5 w-28" />
         </div>
       </div>
-      <div className="profile-studio-skeleton-tabs" aria-hidden="true">
-        <div className="skeleton-pulse" />
-        <div className="skeleton-pulse" />
-        <div className="skeleton-pulse" />
+      <div className="mt-5 flex flex-col gap-2.5">
+        <Skeleton className="h-3.5 w-full" />
+        <Skeleton className="h-3.5 w-5/6" />
+        <Skeleton className="h-3.5 w-3/5" />
       </div>
-      <CommunityFeedSkeleton count={2} />
-    </div>
+    </Card>
   );
 }
 
 export function AdminTableSkeleton({ rows = 5 }: { rows?: number }) {
   return (
-    <div style={{ background: "#ffffff", borderRadius: "16px", padding: "20px", boxShadow: "0 2px 10px rgba(0,0,0,0.03)" }}>
-      <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-        {Array.from({ length: rows }).map((_, i) => (
-          <div key={i} style={{ display: "flex", alignItems: "center", gap: "16px", padding: "12px 0", borderBottom: "1px solid #f3f4f6" }}>
-            <div className="skeleton-pulse" style={{ width: "38px", height: "38px", borderRadius: "8px" }} />
-            <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "6px" }}>
-              <div className="skeleton-pulse" style={{ width: "140px", height: "14px" }} />
-              <div className="skeleton-pulse" style={{ width: "90px", height: "10px" }} />
-            </div>
-            <div className="skeleton-pulse" style={{ width: "80px", height: "24px", borderRadius: "9999px" }} />
-            <div className="skeleton-pulse" style={{ width: "100px", height: "28px", borderRadius: "6px" }} />
-          </div>
-        ))}
-      </div>
+    <div className="flex flex-col gap-2.5 py-3" aria-hidden="true">
+      {Array.from({ length: rows }).map((_, i) => (
+        <Skeleton key={i} className="h-12 w-full rounded-lg" />
+      ))}
     </div>
   );
 }
 
 export function MapListingCardsSkeleton({ count = 3 }: { count?: number }) {
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+    <div className="flex flex-col gap-2.5" aria-hidden="true">
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} style={{ background: "#ffffff", padding: "16px", borderRadius: "12px", border: "1px solid #e5e7eb" }}>
-          <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-            <div className="skeleton-pulse" style={{ width: "42px", height: "42px", borderRadius: "10px" }} />
-            <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "6px" }}>
-              <div className="skeleton-pulse" style={{ width: "120px", height: "16px" }} />
-              <div className="skeleton-pulse" style={{ width: "80px", height: "12px" }} />
+        <Card key={i} className="p-3.5">
+          <div className="flex items-center gap-3">
+            <Skeleton className="size-10 rounded-lg" />
+            <div className="flex flex-1 flex-col gap-1.5">
+              <Skeleton className="h-3.5 w-3/5" />
+              <Skeleton className="h-3 w-2/5" />
             </div>
           </div>
-        </div>
+          <Skeleton className="mt-3 h-3 w-full" />
+        </Card>
       ))}
     </div>
   );

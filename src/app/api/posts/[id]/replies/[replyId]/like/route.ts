@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { currentUser } from "@clerk/nextjs/server";
 import { d1QueryFirst } from "@/lib/d1";
-import { togglePostReplyLike } from "@/lib/db";
+import { fetchUserProfile, togglePostReplyLike } from "@/lib/db";
+import { rateLimitRequest } from "@/lib/requestRateLimit";
+import { isAccountProfileReady } from "@/lib/profileReadiness";
 
 export async function POST(
   _req: NextRequest,
@@ -10,6 +12,12 @@ export async function POST(
   try {
     const user = await currentUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    const rateLimitResponse = await rateLimitRequest(_req, "USER_WRITE_LIMITER", "reply-like", user.id);
+    if (rateLimitResponse) return rateLimitResponse;
+    const profile = await fetchUserProfile(user.id);
+    if (!isAccountProfileReady(profile)) {
+      return NextResponse.json({ error: "PROFILE_SETUP_REQUIRED" }, { status: 403 });
+    }
 
     const { id: postId, replyId } = await params;
     const reply = await d1QueryFirst<{ post_id: string }>(

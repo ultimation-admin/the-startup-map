@@ -2,6 +2,9 @@
 
 import React from "react";
 import Link from "next/link";
+import { cn } from "@/lib/utils";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 
 interface TermsAgreementCheckboxProps {
   checked: boolean;
@@ -17,21 +20,22 @@ export function TermsAgreementCheckbox({
   error = false,
 }: TermsAgreementCheckboxProps) {
   return (
-    <div className={`flex items-start gap-2.5 my-3 text-xs text-[#334155] ${className}`}>
-      <input
-        type="checkbox"
+    <div className={cn("my-2 flex items-start gap-2.5 text-xs", className)}>
+      <Checkbox
         id="terms-agreement-checkbox"
         checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className={`mt-0.5 h-4 w-4 rounded border-[#E3E3E3] text-[#000000] focus:ring-[#000000] cursor-pointer transition-colors ${
-          error ? "border-[#757575] ring-2 ring-[#A3A3A3]" : ""
-        }`}
+        onCheckedChange={(value) => onChange(value === true)}
+        aria-invalid={error || undefined}
+        className="mt-0.5"
       />
-      <label htmlFor="terms-agreement-checkbox" className="leading-snug cursor-pointer select-none">
+      <Label
+        htmlFor="terms-agreement-checkbox"
+        className="text-muted-foreground block cursor-pointer text-xs leading-snug font-normal select-none"
+      >
         I have read and agree to the{" "}
         <Link
           href="/terms-of-service"
-          className="font-semibold text-[#f85900] hover:underline"
+          className="text-primary font-semibold hover:underline"
           onClick={(e) => e.stopPropagation()}
         >
           Terms of Service
@@ -39,13 +43,13 @@ export function TermsAgreementCheckbox({
         and{" "}
         <Link
           href="/privacy-policy"
-          className="font-semibold text-[#f85900] hover:underline"
+          className="text-primary font-semibold hover:underline"
           onClick={(e) => e.stopPropagation()}
         >
           Privacy Policy
         </Link>
-        . <span className="text-[#757575] font-semibold">*</span>
-      </label>
+        . <span className="font-semibold">*</span>
+      </Label>
     </div>
   );
 }

@@ -8,14 +8,14 @@
 
 import { d1Query, d1QueryFirst, d1Execute, d1Batch } from "./d1";
 import { geocodeIndia } from "./integrations";
-import { getPublicMediaUrl, extractR2KeyFromUrl, deleteR2Object } from "./r2";
+import { getPublicMediaUrl } from "./r2";
 
 // =========================================================================
 // Types (unchanged from supabase.ts)
 // =========================================================================
 
 export type ListingType = "startup" | "vc" | "person";
-export type ReviewState = "draft" | "pending" | "verified" | "approved" | "rejected";
+export type ReviewState = "draft" | "pending" | "verified" | "rejected";
 
 export interface Listing {
   id: string;
@@ -52,6 +52,9 @@ export interface JobPosting {
 export interface UserProfile {
   id: string;
   email: string;
+  username?: string;
+  profile_type?: "person" | "startup";
+  profile_setup_completed_at?: string;
   full_name?: string;
   avatar_url?: string;
   phone_number?: string;
@@ -108,30 +111,6 @@ export interface Community {
   slug?: string;
   description?: string;
   members_count: number;
-}
-
-export type ArticleBlock =
-  | { id: string; type: "text"; text: string }
-  | { id: string; type: "paragraph"; text: string }
-  | { id: string; type: "h1"; text: string }
-  | { id: string; type: "h2"; text: string }
-  | { id: string; type: "h3"; text: string }
-  | { id: string; type: "image"; url: string; alt: string }
-  | { id: string; type: "link"; url: string; label: string };
-
-export interface ProfileArticle {
-  id: string;
-  slug: string;
-  profile_id: string;
-  owner_id: string;
-  title: string;
-  blocks: ArticleBlock[];
-  created_at: string;
-  updated_at: string;
-  profile_name: string;
-  profile_slug: string;
-  profile_type: ListingType;
-  profile_logo?: string;
 }
 
 // =========================================================================
@@ -230,8 +209,8 @@ export async function fetchListings(filters: ListingSearchFilters = {}): Promise
   nextCursor: string | null;
 }> {
   try {
-    const conditions = ["review_state != ?"];
-    const params: unknown[] = ["rejected"];
+    const conditions = ["review_state = 'verified'"];
+    const params: unknown[] = [];
     const addContains = (expression: string, value?: string) => {
       const clean = value?.trim().slice(0, 100).toLowerCase();
       if (!clean) return;
@@ -317,20 +296,8 @@ export async function fetchListings(filters: ListingSearchFilters = {}): Promise
         : null,
     };
   } catch (err) {
-    console.warn("fetchListings D1 query error, returning empty array:", err);
-    return { listings: [], hasMore: false, nextCursor: null };
-  }
-}
-
-export async function fetchAllListingsAdmin(): Promise<Listing[]> {
-  try {
-    const rows = await d1Query(
-      "SELECT * FROM listings ORDER BY created_at DESC"
-    );
-    return rows.map(rowToListing);
-  } catch (err) {
-    console.warn("fetchAllListingsAdmin D1 query error, returning empty array:", err);
-    return [];
+    console.error("fetchListings D1 query failed:", err);
+    throw err;
   }
 }
 
@@ -342,8 +309,8 @@ export async function fetchUserListings(userId: string): Promise<Listing[]> {
     );
     return rows.map(rowToListing);
   } catch (err) {
-    console.warn("fetchUserListings D1 query error, returning empty array:", err);
-    return [];
+    console.error("fetchUserListings D1 query failed:", err);
+    throw err;
   }
 }
 
@@ -352,8 +319,8 @@ export async function fetchListingById(id: string): Promise<Listing | null> {
     const row = await d1QueryFirst("SELECT * FROM listings WHERE id = ? LIMIT 1", [id]);
     return row ? rowToListing(row) : null;
   } catch (err) {
-    console.warn(`fetchListingById '${id}' D1 query error:`, err);
-    return null;
+    console.error(`fetchListingById '${id}' D1 query failed:`, err);
+    throw err;
   }
 }
 
@@ -366,144 +333,8 @@ export async function fetchListingBySlug(type: string, slug: string): Promise<Li
     );
     return row ? rowToListing(row) : null;
   } catch (err) {
-    console.warn(`fetchListingBySlug '${slug}' D1 query error:`, err);
-    return null;
-  }
-}
-
-let profileArticlesSchema: Promise<void> | null = null;
-
-async function ensureProfileArticlesSchema() {
-  if (!profileArticlesSchema) {
-    profileArticlesSchema = (async () => {
-      await d1Execute(`CREATE TABLE IF NOT EXISTS profile_articles (
-        id TEXT PRIMARY KEY,
-        slug TEXT NOT NULL UNIQUE,
-        profile_id TEXT NOT NULL,
-        owner_id TEXT NOT NULL,
-        title TEXT NOT NULL,
-        blocks TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        FOREIGN KEY (profile_id) REFERENCES listings(id) ON DELETE CASCADE
-      )`);
-      await d1Execute("CREATE INDEX IF NOT EXISTS idx_profile_articles_profile ON profile_articles(profile_id, updated_at DESC)");
-    })();
-  }
-  await profileArticlesSchema;
-}
-
-function rowToProfileArticle(row: Record<string, unknown>): ProfileArticle {
-  let blocks: ArticleBlock[] = [];
-  try {
-    const parsed = typeof row.blocks === "string" ? JSON.parse(row.blocks) : row.blocks;
-    if (Array.isArray(parsed)) blocks = parsed as ArticleBlock[];
-  } catch {
-    blocks = [];
-  }
-  const logo = row.profile_logo ? getPublicMediaUrl(String(row.profile_logo)) || undefined : undefined;
-  return {
-    id: String(row.id),
-    slug: String(row.slug),
-    profile_id: String(row.profile_id),
-    owner_id: String(row.owner_id),
-    title: String(row.title),
-    blocks,
-    created_at: String(row.created_at),
-    updated_at: String(row.updated_at),
-    profile_name: String(row.profile_name || "Startup Map member"),
-    profile_slug: String(row.profile_slug || ""),
-    profile_type: String(row.profile_type || "startup") as ListingType,
-    profile_logo: logo,
-  };
-}
-
-const PROFILE_ARTICLE_SELECT = `SELECT a.*, l.name AS profile_name, l.slug AS profile_slug,
-  l.type AS profile_type, l.logo_url AS profile_logo
-  FROM profile_articles a JOIN listings l ON l.id = a.profile_id`;
-
-export async function fetchProfileArticles(profileId: string, ownerId?: string): Promise<ProfileArticle[]> {
-  await ensureProfileArticlesSchema();
-  const rows = await d1Query<Record<string, unknown>>(
-    `${PROFILE_ARTICLE_SELECT} WHERE a.profile_id = ?${ownerId ? " AND a.owner_id = ?" : ""} ORDER BY a.updated_at DESC`,
-    ownerId ? [profileId, ownerId] : [profileId],
-    { cache: "no-store" }
-  );
-  return rows.map(rowToProfileArticle);
-}
-
-export async function fetchProfileArticleBySlug(slug: string): Promise<ProfileArticle | null> {
-  await ensureProfileArticlesSchema();
-  const row = await d1QueryFirst<Record<string, unknown>>(
-    `${PROFILE_ARTICLE_SELECT} WHERE a.slug = ? LIMIT 1`,
-    [slug],
-    { cache: "no-store" }
-  );
-  return row ? rowToProfileArticle(row) : null;
-}
-
-export async function createProfileArticle(input: {
-  profile: Listing;
-  title: string;
-  blocks: ArticleBlock[];
-}): Promise<ProfileArticle | null> {
-  await ensureProfileArticlesSchema();
-  const id = crypto.randomUUID();
-  const normalizedTitle = input.title.trim();
-  const titleSlug = normalizedTitle
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 70) || "article";
-  const slug = `${titleSlug}-${id.slice(0, 8)}`;
-  const now = new Date().toISOString();
-  await d1Execute(
-    "INSERT INTO profile_articles (id, slug, profile_id, owner_id, title, blocks, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    [id, slug, input.profile.id, input.profile.owner_id, normalizedTitle, JSON.stringify(input.blocks), now, now]
-  );
-  return fetchProfileArticleBySlug(slug);
-}
-
-export async function updateProfileArticle(input: {
-  slug: string;
-  ownerId: string;
-  title: string;
-  blocks: ArticleBlock[];
-}): Promise<ProfileArticle | null> {
-  await ensureProfileArticlesSchema();
-  await d1Execute(
-    "UPDATE profile_articles SET title = ?, blocks = ?, updated_at = ? WHERE slug = ? AND owner_id = ?",
-    [input.title.trim(), JSON.stringify(input.blocks), new Date().toISOString(), input.slug, input.ownerId]
-  );
-  const article = await fetchProfileArticleBySlug(input.slug);
-  return article?.owner_id === input.ownerId ? article : null;
-}
-
-export async function deleteProfileArticle(slug: string, ownerId: string): Promise<boolean> {
-  await ensureProfileArticlesSchema();
-  const result = await d1Execute("DELETE FROM profile_articles WHERE slug = ? AND owner_id = ?", [slug, ownerId]);
-  return result.changes > 0;
-}
-
-export function getProfileHandle(type: string, name: string): string {
-  const isPerson = type === "person" || type.toLowerCase().includes("person") || type.toLowerCase().includes("people");
-  return isPerson ? `p/${name}` : `s/${name}`;
-}
-
-export function getProfileSlugUrl(type: string, slug: string): string {
-  const isPerson = type === "person" || type.toLowerCase().includes("person") || type.toLowerCase().includes("people");
-  return isPerson ? `/p/${slug}` : `/s/${slug}`;
-}
-
-export async function fetchSingleUserProfile(userId: string): Promise<Listing | null> {
-  try {
-    const row = await d1QueryFirst("SELECT * FROM listings WHERE owner_id = ? LIMIT 1", [userId]);
-    return row ? rowToListing(row) : null;
-  } catch (err) {
-    console.warn(`fetchSingleUserProfile '${userId}' D1 query error:`, err);
-    return null;
+    console.error(`fetchListingBySlug '${slug}' D1 query failed:`, err);
+    throw err;
   }
 }
 
@@ -553,7 +384,7 @@ export async function createListing(
 
   await d1Execute(
     `INSERT INTO listings (id, owner_id, type, name, slug, city, latitude, longitude, sector, stage, description, website, logo_url, tweet_url, phone_number, review_state)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
     [
       id,
       ownerId,
@@ -589,7 +420,7 @@ export async function createListing(
     logo_url: listingData.logo_url,
     tweet_url: listingData.tweet_url,
     phone_number: listingData.phone_number,
-    review_state: "approved",
+    review_state: "pending",
     color: getSectorColor(listingData.sector),
     initials: listingData.name
       .split(" ")
@@ -602,7 +433,8 @@ export async function createListing(
 
 export async function updateListingDetails(
   id: string,
-  updates: Partial<Listing>
+  updates: Partial<Listing>,
+  options: { requireReview?: boolean } = {}
 ): Promise<void> {
   const allowed = [
     "name", "city", "sector", "stage", "description", "website",
@@ -621,28 +453,7 @@ export async function updateListingDetails(
 
   if (setClauses.length === 0) return;
 
-  // Clean up old logo from R2 if logo_url is being changed
-  if ("logo_url" in updates) {
-    try {
-      const existing = await d1QueryFirst<{ logo_url?: string }>(
-        "SELECT logo_url FROM listings WHERE id = ?",
-        [id]
-      );
-      if (existing?.logo_url && existing.logo_url !== updates.logo_url) {
-        const oldKey = extractR2KeyFromUrl(existing.logo_url);
-        if (oldKey) {
-          try {
-            await deleteR2Object(oldKey);
-          } catch (r2Err) {
-            console.warn(`Failed to delete old logo R2 object ${oldKey} for listing ${id}:`, r2Err);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn(`Failed to fetch old logo_url for listing ${id}:`, err);
-    }
-  }
-
+  if (options.requireReview) setClauses.push("review_state = 'pending'");
   setClauses.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
   values.push(id);
 
@@ -650,39 +461,10 @@ export async function updateListingDetails(
     `UPDATE listings SET ${setClauses.join(", ")} WHERE id = ?`,
     values
   );
-}
 
-export async function updateListingReviewState(
-  id: string,
-  state: ReviewState
-): Promise<void> {
-  await d1Execute(
-    "UPDATE listings SET review_state = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
-    [state, id]
-  );
 }
 
 export async function deleteListingAdmin(id: string): Promise<void> {
-  // Clean up logo from R2 before deleting the listing row
-  try {
-    const listing = await d1QueryFirst<{ logo_url?: string }>(
-      "SELECT logo_url FROM listings WHERE id = ?",
-      [id]
-    );
-    if (listing?.logo_url) {
-      const fileKey = extractR2KeyFromUrl(listing.logo_url);
-      if (fileKey) {
-        try {
-          await deleteR2Object(fileKey);
-        } catch (r2Err) {
-          console.warn(`Failed to delete R2 logo ${fileKey} for listing ${id}:`, r2Err);
-        }
-      }
-    }
-  } catch (err) {
-    console.warn(`Failed to fetch listing ${id} for logo cleanup:`, err);
-  }
-
   await d1Execute("DELETE FROM listings WHERE id = ?", [id]);
 }
 
@@ -751,6 +533,9 @@ export async function fetchUserProfile(userId: string): Promise<UserProfile | nu
   return {
     id: String(row.id),
     email: String(row.email),
+    username: row.username ? String(row.username) : undefined,
+    profile_type: row.profile_type === "person" || row.profile_type === "startup" ? row.profile_type : undefined,
+    profile_setup_completed_at: row.profile_setup_completed_at ? String(row.profile_setup_completed_at) : undefined,
     full_name: row.full_name ? String(row.full_name) : undefined,
     avatar_url: row.avatar_url ? String(row.avatar_url) : undefined,
     phone_number: row.phone_number ? String(row.phone_number) : undefined,
@@ -765,6 +550,53 @@ export async function fetchUserProfile(userId: string): Promise<UserProfile | nu
   };
 }
 
+export async function fetchPublicUserProfileByHandle(
+  profileType: "person" | "startup",
+  username: string
+): Promise<UserProfile | null> {
+  const row = await d1QueryFirst<Record<string, unknown>>(
+    `SELECT id, email, username, profile_type, profile_setup_completed_at,
+            full_name, avatar_url, headline, bio, website, twitter_url,
+            linkedin_url, role, created_at, updated_at
+     FROM profiles
+     WHERE profile_type = ? AND username = ? COLLATE NOCASE
+       AND profile_setup_completed_at IS NOT NULL
+     LIMIT 1`,
+    [profileType, username]
+  );
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    email: "",
+    username: String(row.username),
+    profile_type: profileType,
+    profile_setup_completed_at: String(row.profile_setup_completed_at),
+    full_name: String(row.full_name || ""),
+    avatar_url: row.avatar_url ? String(row.avatar_url) : undefined,
+    headline: row.headline ? String(row.headline) : undefined,
+    bio: row.bio ? String(row.bio) : undefined,
+    website: row.website ? String(row.website) : undefined,
+    twitter_url: row.twitter_url ? String(row.twitter_url) : undefined,
+    linkedin_url: row.linkedin_url ? String(row.linkedin_url) : undefined,
+    role: (String(row.role) || "user") as UserProfile["role"],
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+export async function isProfileUsernameAvailable(
+  username: string,
+  excludeUserId?: string
+): Promise<boolean> {
+  const row = await d1QueryFirst<{ id: string }>(
+    `SELECT id FROM profiles
+     WHERE username = ? COLLATE NOCASE AND id <> ?
+     LIMIT 1`,
+    [username, excludeUserId || ""]
+  );
+  return !row;
+}
+
 export async function upsertUserProfile(profile: {
   id: string;
   email: string;
@@ -776,19 +608,62 @@ export async function upsertUserProfile(profile: {
      VALUES (?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        email = excluded.email,
-       full_name = COALESCE(excluded.full_name, profiles.full_name),
+       full_name = CASE
+         WHEN trim(profiles.full_name) = '' THEN excluded.full_name
+         ELSE profiles.full_name
+       END,
        avatar_url = COALESCE(excluded.avatar_url, profiles.avatar_url),
        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
     [profile.id, profile.email, profile.full_name || "", profile.avatar_url || null]
   );
 
-  return {
-    id: profile.id,
-    email: profile.email,
-    full_name: profile.full_name,
-    avatar_url: profile.avatar_url,
-    role: "user",
-  };
+  return (await fetchUserProfile(profile.id))!;
+}
+
+export async function completeUserProfileSetup(input: {
+  id: string;
+  email: string;
+  full_name: string;
+  username: string;
+  profile_type: "person" | "startup";
+  avatar_url?: string;
+  headline?: string;
+  bio?: string;
+  website?: string;
+}): Promise<UserProfile> {
+  const now = new Date().toISOString();
+  await d1Execute(
+    `INSERT INTO profiles (
+       id, email, full_name, username, profile_type, profile_setup_completed_at,
+       avatar_url, headline, bio, website
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       email = excluded.email,
+       full_name = excluded.full_name,
+       username = excluded.username,
+       profile_type = excluded.profile_type,
+       profile_setup_completed_at = COALESCE(profiles.profile_setup_completed_at, excluded.profile_setup_completed_at),
+       avatar_url = COALESCE(excluded.avatar_url, profiles.avatar_url),
+       headline = COALESCE(excluded.headline, profiles.headline),
+       bio = COALESCE(excluded.bio, profiles.bio),
+       website = COALESCE(excluded.website, profiles.website),
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+    [
+      input.id,
+      input.email,
+      input.full_name,
+      input.username,
+      input.profile_type,
+      now,
+      input.avatar_url || null,
+      input.headline || null,
+      input.bio || null,
+      input.website || null,
+    ]
+  );
+  const profile = await fetchUserProfile(input.id);
+  if (!profile) throw new Error("Profile setup could not be saved.");
+  return profile;
 }
 
 export async function updateUserProfile(
@@ -828,22 +703,31 @@ export async function isAdminUser(userId: string): Promise<boolean> {
 
   const user = await fetchUserProfile(userId);
   if (!user) return false;
-
-  const email = user.email?.toLowerCase().trim() || "";
-  const allowedAdminEmails = [
-    "ultimation.teams@gmail.com",
-    (process.env.ADMIN_EMAIL || "").toLowerCase().trim(),
-  ].filter(Boolean);
-
-  if (allowedAdminEmails.includes(email)) return true;
-  if (user.role === "admin") return true;
-
-  return false;
+  return user.role === "admin";
 }
 
 // =========================================================================
 // Community Posts
 // =========================================================================
+
+export async function purgeExpiredCommunityPosts(batchLimit = 20): Promise<number> {
+  try {
+    const nowIso = new Date().toISOString();
+    const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const expiredPosts = await d1Query<{ id: string }>(
+      "SELECT id FROM community_posts WHERE created_at <= ? OR expires_at <= ? ORDER BY created_at ASC LIMIT ?",
+      [cutoff24h, nowIso, batchLimit]
+    );
+
+    if (expiredPosts.length > 0) {
+      await Promise.all(expiredPosts.map(({ id }) => deleteCommunityPost(id)));
+    }
+    return expiredPosts.length;
+  } catch (err) {
+    console.warn("purgeExpiredCommunityPosts error:", err);
+    return 0;
+  }
+}
 
 export async function fetchCommunityPosts(filters?: {
   communityId?: string;
@@ -851,25 +735,11 @@ export async function fetchCommunityPosts(filters?: {
   viewerId?: string;
   cursor?: string;
   limit?: number;
+  orderBy?: "latest" | "trending";
 }): Promise<CommunityPost[]> {
   try {
     const nowIso = new Date().toISOString();
     const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-    // Clean up a small batch of expired posts opportunistically. A full sweep
-    // here made every feed request scan and delete an unbounded number of rows.
-    try {
-      const expiredPosts = await d1Query<{ id: string }>(
-        "SELECT id FROM community_posts WHERE created_at <= ? OR expires_at <= ? ORDER BY created_at ASC LIMIT 5",
-        [cutoff24h, nowIso]
-      );
-
-      if (expiredPosts.length > 0) {
-        await Promise.all(expiredPosts.map(({ id }) => deleteCommunityPost(id)));
-      }
-    } catch (err) {
-      // Ignore cleanup failure so it cannot prevent the active feed from loading.
-    }
 
     const requestedLimit = Number.isFinite(filters?.limit) ? Number(filters?.limit) : 20;
     const limit = Math.min(50, Math.max(1, Math.trunc(requestedLimit)));
@@ -893,8 +763,12 @@ export async function fetchCommunityPosts(filters?: {
 
     params.push(limit);
 
+    const orderClause = filters?.orderBy === "trending"
+      ? "ORDER BY ((likes_count * 3.5 + replies_count * 5.5 + views_count * 0.2 + 1.0) / ((julianday('now') - julianday(created_at)) * 24.0 + 2.0)) DESC, created_at DESC"
+      : "ORDER BY created_at DESC";
+
     const rows = await d1Query<Record<string, unknown>>(
-      `SELECT * FROM community_posts WHERE ${conditions.join(" AND ")} ORDER BY created_at DESC LIMIT ?`,
+      `SELECT * FROM community_posts WHERE ${conditions.join(" AND ")} ${orderClause} LIMIT ?`,
       params
     );
 
@@ -950,8 +824,8 @@ export async function fetchCommunityPosts(filters?: {
       };
     });
   } catch (err) {
-    console.warn("fetchCommunityPosts D1 query error, returning empty list:", err);
-    return [];
+    console.error("fetchCommunityPosts D1 query failed:", err);
+    throw err;
   }
 }
 
@@ -970,16 +844,18 @@ export async function createCommunityPost(post: {
   const created_at = new Date().toISOString();
   const expires_at = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
-  await d1Execute(
+  const result = await d1Execute(
     `INSERT INTO community_posts (id, community_id, community_name, user_id, user_name, user_avatar, user_initials, user_role, content, image_url, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, c.id, c.name, ?, ?, ?, ?, ?, ?, ?, ?, ?
+     FROM communities c WHERE c.id = ?`,
     [
-      id, post.community_id, post.community_name, post.user_id,
+      id, post.user_id,
       post.user_name, post.user_avatar || null, post.user_initials,
       post.user_role || null, post.content, post.image_url || null,
-      created_at, expires_at,
+      created_at, expires_at, post.community_id,
     ]
   );
+  if (!result.changes) throw new Error("Community not found.");
 
   return {
     id,
@@ -1015,24 +891,16 @@ export async function deleteCommunityPost(postId: string): Promise<boolean> {
       return false;
     }
 
-    // 1. Delete associated image from Cloudflare R2 bucket if present
-    if (post.image_url) {
-      const fileKey = extractR2KeyFromUrl(post.image_url);
-      if (fileKey) {
-        try {
-          await deleteR2Object(fileKey);
-        } catch (r2Err) {
-          console.warn(`Failed to delete R2 object ${fileKey} for post ${postId}:`, r2Err);
-        }
-      }
-    }
-
-    // 2. Cascade delete replies and likes from D1 database
-    await d1Execute("DELETE FROM post_replies WHERE post_id = ?", [postId]);
-    await d1Execute("DELETE FROM post_likes WHERE target_id = ?", [postId]);
-
-    // 3. Delete post row from D1 database
-    await d1Execute("DELETE FROM community_posts WHERE id = ?", [postId]);
+    await d1Batch([
+      {
+        sql: `DELETE FROM post_likes
+              WHERE (target_type = 'post' AND target_id = ?)
+                 OR (target_type = 'reply' AND target_id IN (SELECT id FROM post_replies WHERE post_id = ?))`,
+        params: [postId, postId],
+      },
+      { sql: "DELETE FROM post_replies WHERE post_id = ?", params: [postId] },
+      { sql: "DELETE FROM community_posts WHERE id = ?", params: [postId] },
+    ]);
 
     return true;
   } catch (error) {
@@ -1043,54 +911,50 @@ export async function deleteCommunityPost(postId: string): Promise<boolean> {
 
 export async function togglePostLike(
   postId: string,
-  userId: string
+  userId: string,
+  desiredLiked?: boolean
 ): Promise<{ liked: boolean; likes_count: number }> {
-  // Check if already liked
-  const existing = await d1QueryFirst<Record<string, unknown>>(
+  const existing = await d1QueryFirst<{ id: string }>(
     "SELECT id FROM post_likes WHERE user_id = ? AND target_type = 'post' AND target_id = ?",
     [userId, postId]
   );
+  const shouldLike = desiredLiked ?? !existing;
+  if (shouldLike) {
+    const likeId = crypto.randomUUID();
+    await d1Batch([
+      {
+        sql: `INSERT OR IGNORE INTO post_likes (id, user_id, target_type, target_id)
+              SELECT ?, ?, 'post', ? WHERE EXISTS (SELECT 1 FROM community_posts WHERE id = ?)`,
+        params: [likeId, userId, postId, postId],
+      },
+      {
+        sql: `UPDATE community_posts
+              SET likes_count = (SELECT COUNT(*) FROM post_likes WHERE target_type = 'post' AND target_id = ?)
+              WHERE id = ?`,
+        params: [postId, postId],
+      },
+    ]);
 
-  if (existing) {
-    // Unlike
+  } else {
     await d1Batch([
       {
         sql: "DELETE FROM post_likes WHERE user_id = ? AND target_type = 'post' AND target_id = ?",
         params: [userId, postId],
       },
       {
-        sql: "UPDATE community_posts SET likes_count = MAX(0, likes_count - 1) WHERE id = ?",
-        params: [postId],
+        sql: `UPDATE community_posts
+              SET likes_count = (SELECT COUNT(*) FROM post_likes WHERE target_type = 'post' AND target_id = ?)
+              WHERE id = ?`,
+        params: [postId, postId],
       },
     ]);
-
-    const post = await d1QueryFirst<Record<string, unknown>>(
-      "SELECT likes_count FROM community_posts WHERE id = ?",
-      [postId]
-    );
-
-    return { liked: false, likes_count: Number(post?.likes_count ?? 0) };
-  } else {
-    // Like
-    const likeId = crypto.randomUUID();
-    await d1Batch([
-      {
-        sql: "INSERT INTO post_likes (id, user_id, target_type, target_id) VALUES (?, ?, 'post', ?)",
-        params: [likeId, userId, postId],
-      },
-      {
-        sql: "UPDATE community_posts SET likes_count = likes_count + 1 WHERE id = ?",
-        params: [postId],
-      },
-    ]);
-
-    const post = await d1QueryFirst<Record<string, unknown>>(
-      "SELECT likes_count FROM community_posts WHERE id = ?",
-      [postId]
-    );
-
-    return { liked: true, likes_count: Number(post?.likes_count ?? 0) };
   }
+
+  const [post, liked] = await Promise.all([
+    d1QueryFirst<{ likes_count: number }>("SELECT likes_count FROM community_posts WHERE id = ?", [postId]),
+    d1QueryFirst<{ id: string }>("SELECT id FROM post_likes WHERE user_id = ? AND target_type = 'post' AND target_id = ?", [userId, postId]),
+  ]);
+  return { liked: Boolean(liked), likes_count: Number(post?.likes_count ?? 0) };
 }
 
 export async function togglePostReplyLike(
@@ -1141,19 +1005,15 @@ export async function notifyPostOwner(
   actorAvatar: string | undefined,
   type: UserNotificationType
 ): Promise<void> {
-  try {
-    const post = await d1QueryFirst<{ user_id: string; content: string }>(
-      "SELECT user_id, content FROM community_posts WHERE id = ?",
-      [postId]
-    );
-    if (!post || post.user_id === actorId) return;
-    await d1Execute(
-      "INSERT INTO notifications (id, user_id, actor_user_id, actor_name, actor_avatar, type, post_id, post_preview) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [crypto.randomUUID(), post.user_id, actorId, actorName, actorAvatar ?? null, type, postId, post.content.slice(0, 220)]
-    );
-  } catch (error) {
-    console.warn("Unable to create activity notification:", error);
-  }
+  const post = await d1QueryFirst<{ user_id: string; content: string }>(
+    "SELECT user_id, content FROM community_posts WHERE id = ?",
+    [postId]
+  );
+  if (!post || post.user_id === actorId) return;
+  await d1Execute(
+    "INSERT INTO notifications (id, user_id, actor_user_id, actor_name, actor_avatar, type, post_id, post_preview) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    [crypto.randomUUID(), post.user_id, actorId, actorName, actorAvatar ?? null, type, postId, post.content.slice(0, 220)]
+  );
 }
 
 export async function fetchUserNotifications(userId: string): Promise<UserNotification[]> {
@@ -1179,25 +1039,26 @@ export async function markUserNotificationsRead(userId: string): Promise<void> {
 
 export async function togglePostRepost(
   postId: string,
-  userId: string
+  userId: string,
+  desiredReposted?: boolean
 ): Promise<{ reposted: boolean; reposts_count: number }> {
   const existing = await d1QueryFirst<{ post_id: string }>(
     "SELECT post_id FROM post_reposts WHERE post_id = ? AND user_id = ?",
     [postId, userId]
   );
 
-  if (existing) {
+  const shouldRepost = desiredReposted ?? !existing;
+  if (!shouldRepost) {
     await d1Execute("DELETE FROM post_reposts WHERE post_id = ? AND user_id = ?", [postId, userId]);
   } else {
     await d1Execute("INSERT OR IGNORE INTO post_reposts (post_id, user_id) VALUES (?, ?)", [postId, userId]);
   }
 
-  const count = await d1QueryFirst<{ count: number }>(
-    "SELECT COUNT(*) as count FROM post_reposts WHERE post_id = ?",
-    [postId]
-  );
-
-  return { reposted: !existing, reposts_count: Number(count?.count ?? 0) };
+  const [count, reposted] = await Promise.all([
+    d1QueryFirst<{ count: number }>("SELECT COUNT(*) as count FROM post_reposts WHERE post_id = ?", [postId]),
+    d1QueryFirst<{ post_id: string }>("SELECT post_id FROM post_reposts WHERE post_id = ? AND user_id = ?", [postId, userId]),
+  ]);
+  return { reposted: Boolean(reposted), reposts_count: Number(count?.count ?? 0) };
 }
 
 export async function createPostReply(reply: {
@@ -1213,46 +1074,17 @@ export async function createPostReply(reply: {
   const id = crypto.randomUUID();
   const created_at = new Date().toISOString();
 
-  try {
-    await d1Batch([
-      {
-        sql: `INSERT INTO post_replies (id, post_id, user_id, user_name, user_avatar, user_initials, content, created_at, parent_reply_id, reply_to_user)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [
-          id,
-          reply.post_id,
-          reply.user_id,
-          reply.user_name,
-          reply.user_avatar || null,
-          reply.user_initials,
-          reply.content,
-          created_at,
-          reply.parent_reply_id || null,
-          reply.reply_to_user || null,
-        ],
-      },
-      {
-        sql: "UPDATE community_posts SET replies_count = replies_count + 1 WHERE id = ?",
-        params: [reply.post_id],
-      },
-    ]);
-  } catch (err) {
-    try {
-      await d1Batch([
-        {
-          sql: `INSERT INTO post_replies (id, post_id, user_id, user_name, user_avatar, user_initials, content, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          params: [id, reply.post_id, reply.user_id, reply.user_name, reply.user_avatar || null, reply.user_initials, reply.content, created_at],
-        },
-        {
-          sql: "UPDATE community_posts SET replies_count = replies_count + 1 WHERE id = ?",
-          params: [reply.post_id],
-        },
-      ]);
-    } catch (fallbackErr) {
-      // Ignore D1 batch failure in offline mode
-    }
-  }
+  await d1Batch([
+    {
+      sql: `INSERT INTO post_replies (id, post_id, user_id, user_name, user_avatar, user_initials, content, created_at, parent_reply_id, reply_to_user)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      params: [id, reply.post_id, reply.user_id, reply.user_name, reply.user_avatar || null, reply.user_initials, reply.content, created_at, reply.parent_reply_id || null, reply.reply_to_user || null],
+    },
+    {
+      sql: "UPDATE community_posts SET replies_count = replies_count + 1 WHERE id = ?",
+      params: [reply.post_id],
+    },
+  ]);
 
   return {
     id,
@@ -1311,7 +1143,7 @@ export async function deletePostReply(replyId: string, userId: string): Promise<
     return true;
   } catch (err) {
     console.error("deletePostReply error:", err);
-    return false;
+    throw err;
   }
 }
 
@@ -1332,8 +1164,8 @@ export async function fetchActiveSpotlights(): Promise<Record<string, unknown>[]
       "SELECT * FROM spotlights WHERE expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ORDER BY created_at DESC LIMIT 8"
     );
   } catch (err) {
-    console.warn("fetchActiveSpotlights D1 error, returning empty array:", err);
-    return [];
+    console.error("fetchActiveSpotlights D1 query failed:", err);
+    throw err;
   }
 }
 
@@ -1381,24 +1213,49 @@ export async function fetchUserMemberships(userId: string): Promise<string[]> {
     );
     return rows.map((r) => String(r.community_id));
   } catch (err) {
-    console.warn("fetchUserMemberships D1 error, returning empty array:", err);
-    return [];
+    console.error("fetchUserMemberships D1 query failed:", err);
+    throw err;
   }
 }
 
+export async function setUserMemberships(userId: string, communityIds: string[]): Promise<string[]> {
+  const normalizedIds = [...new Set(communityIds)];
+  if (normalizedIds.length > 50 || normalizedIds.some((id) => !id || id.length > 80)) {
+    throw new Error("Invalid community selection.");
+  }
+  if (normalizedIds.length) {
+    const placeholders = normalizedIds.map(() => "?").join(",");
+    const existing = await d1Query<{ id: string }>(
+      `SELECT id FROM communities WHERE id IN (${placeholders})`,
+      normalizedIds
+    );
+    if (existing.length !== normalizedIds.length) throw new Error("One or more communities do not exist.");
+  }
+  const statements: Array<{ sql: string; params?: unknown[] }> = [
+    { sql: "DELETE FROM community_memberships WHERE user_id = ?", params: [userId] },
+    ...normalizedIds.map((communityId) => ({
+      sql: `INSERT INTO community_memberships (id, user_id, community_id)
+            SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM communities WHERE id = ?)`,
+      params: [crypto.randomUUID(), userId, communityId, communityId],
+    })),
+    {
+      sql: `UPDATE communities SET members_count = (
+              SELECT COUNT(*) FROM community_memberships WHERE community_id = communities.id
+            )`,
+    },
+  ];
+  await d1Batch(statements);
+  return normalizedIds;
+}
+
 export async function joinCommunity(userId: string, communityId: string): Promise<void> {
-  const id = crypto.randomUUID();
-  await d1Execute(
-    "INSERT OR IGNORE INTO community_memberships (id, user_id, community_id) VALUES (?, ?, ?)",
-    [id, userId, communityId]
-  );
+  const current = await fetchUserMemberships(userId);
+  if (!current.includes(communityId)) await setUserMemberships(userId, [...current, communityId]);
 }
 
 export async function leaveCommunity(userId: string, communityId: string): Promise<void> {
-  await d1Execute(
-    "DELETE FROM community_memberships WHERE user_id = ? AND community_id = ?",
-    [userId, communityId]
-  );
+  const current = await fetchUserMemberships(userId);
+  if (current.includes(communityId)) await setUserMemberships(userId, current.filter((id) => id !== communityId));
 }
 
 // =========================================================================
@@ -1425,23 +1282,17 @@ export async function createModerationLog(log: {
 // =========================================================================
 
 export async function fetchCommunities(): Promise<Community[]> {
-  try {
-    const rows = await d1Query<Record<string, unknown>>(
-      "SELECT * FROM communities ORDER BY name ASC"
-    );
-    if (rows.length > 0) {
-      return rows.map((r) => ({
-        id: String(r.id),
-        name: String(r.name),
-        slug: String(r.slug || r.id),
-        description: r.description ? String(r.description) : "",
-        members_count: Number(r.members_count || 0),
-      }));
-    }
-  } catch (err) {
-    console.warn("fetchCommunities D1 error, returning fallback ecosystem communities:", err);
-  }
-  return ECOSYSTEM_COMMUNITIES;
+  const rows = await d1Query<Record<string, unknown>>(
+    "SELECT * FROM communities ORDER BY name ASC"
+  );
+  if (rows.length === 0) return ECOSYSTEM_COMMUNITIES;
+  return rows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name),
+    slug: String(r.slug || r.id),
+    description: r.description ? String(r.description) : "",
+    members_count: Number(r.members_count || 0),
+  }));
 }
 
 export async function createCommunity(name: string, description?: string): Promise<Community> {
@@ -1459,24 +1310,27 @@ export async function createCommunity(name: string, description?: string): Promi
 }
 
 export async function deleteCommunity(id: string): Promise<void> {
-  // Clean up all posts (and their R2 media) belonging to this community
-  try {
-    const posts = await d1Query<{ id: string }>(
-      "SELECT id FROM community_posts WHERE community_id = ?",
-      [id]
-    );
-    for (const post of posts) {
-      try {
-        await deleteCommunityPost(post.id);
-      } catch (postErr) {
-        console.warn(`Failed to delete community post ${post.id} during community ${id} cleanup:`, postErr);
-      }
-    }
-  } catch (err) {
-    console.warn(`Failed to query community posts for community ${id}:`, err);
-  }
-
-  await d1Execute("DELETE FROM communities WHERE id = ?", [id]);
+  // Remove the community and related rows atomically to close the race where a
+  // post could be inserted after cleanup but before the community was deleted.
+  await d1Batch([
+    {
+      sql: `DELETE FROM post_likes
+            WHERE (target_type = 'post' AND target_id IN (SELECT id FROM community_posts WHERE community_id = ?))
+               OR (target_type = 'reply' AND target_id IN (
+                 SELECT id FROM post_replies WHERE post_id IN (SELECT id FROM community_posts WHERE community_id = ?)
+               ))`,
+      params: [id, id],
+    },
+    { sql: "DELETE FROM post_replies WHERE post_id IN (SELECT id FROM community_posts WHERE community_id = ?)", params: [id] },
+    { sql: "DELETE FROM community_memberships WHERE community_id = ?", params: [id] },
+    { sql: "DELETE FROM community_posts WHERE community_id = ?", params: [id] },
+    { sql: "DELETE FROM communities WHERE id = ?", params: [id] },
+    {
+      sql: `UPDATE communities SET members_count = (
+              SELECT COUNT(*) FROM community_memberships WHERE community_id = communities.id
+            )`,
+    },
+  ]);
 }
 
 // =========================================================================
@@ -1486,30 +1340,17 @@ export async function deleteCommunity(id: string): Promise<void> {
 import { DEFAULT_PRIVACY_POLICY, DEFAULT_TERMS_OF_SERVICE } from "./legalContent";
 
 export async function fetchLegalDocument(key: "privacy_policy" | "terms_of_service"): Promise<string> {
-  try {
-    const row = await d1QueryFirst<Record<string, unknown>>(
-      "SELECT content FROM site_settings WHERE key = ?",
-      [key]
-    );
-    if (row && typeof row.content === "string" && row.content.trim()) {
-      return row.content;
-    }
-  } catch (err) {
-    console.warn(`Failed to fetch legal document '${key}' from D1, using default:`, err);
+  const row = await d1QueryFirst<Record<string, unknown>>(
+    "SELECT content FROM site_settings WHERE key = ?",
+    [key]
+  );
+  if (row && typeof row.content === "string" && row.content.trim()) {
+    return row.content;
   }
-
   return key === "privacy_policy" ? DEFAULT_PRIVACY_POLICY : DEFAULT_TERMS_OF_SERVICE;
 }
 
 export async function upsertLegalDocument(key: "privacy_policy" | "terms_of_service", content: string): Promise<void> {
-  try {
-    await d1Execute(
-      "CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY, content TEXT, updated_at TEXT)"
-    );
-  } catch {
-    // Ignore error if table exists
-  }
-
   await d1Execute(
     `INSERT INTO site_settings (key, content, updated_at)
      VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -1523,41 +1364,30 @@ export interface BrandingSettings {
   favicon_url: string | null;
 }
 
+export const DEFAULT_BRAND_LOGO = "/logo.svg";
+export const DEFAULT_BRAND_FAVICON = "/icon.svg";
+
 export async function fetchBrandingSettings(): Promise<BrandingSettings> {
-  let logo_url: string | null = null;
-  let favicon_url: string | null = null;
-
   try {
-    const logoRow = await d1QueryFirst<Record<string, unknown>>(
-      "SELECT content FROM site_settings WHERE key = 'logo_url'"
-    );
-    if (logoRow && typeof logoRow.content === "string") {
-      logo_url = getPublicMediaUrl(logoRow.content.trim()) || null;
-    }
-
-    const faviconRow = await d1QueryFirst<Record<string, unknown>>(
-      "SELECT content FROM site_settings WHERE key = 'favicon_url'"
-    );
-    if (faviconRow && typeof faviconRow.content === "string") {
-      favicon_url = getPublicMediaUrl(faviconRow.content.trim()) || null;
-    }
+    const [logoRow, faviconRow] = await Promise.all([
+      d1QueryFirst<Record<string, unknown>>("SELECT content FROM site_settings WHERE key = 'logo_url'"),
+      d1QueryFirst<Record<string, unknown>>("SELECT content FROM site_settings WHERE key = 'favicon_url'"),
+    ]);
+    const rawLogo = typeof logoRow?.content === "string" ? logoRow.content.trim() : "";
+    const rawFavicon = typeof faviconRow?.content === "string" ? faviconRow.content.trim() : "";
+    const logo_url = rawLogo ? (getPublicMediaUrl(rawLogo) || DEFAULT_BRAND_LOGO) : DEFAULT_BRAND_LOGO;
+    const favicon_url = rawFavicon ? (getPublicMediaUrl(rawFavicon) || DEFAULT_BRAND_FAVICON) : DEFAULT_BRAND_FAVICON;
+    return { logo_url, favicon_url };
   } catch (err) {
-    console.warn("Failed to fetch branding settings from D1:", err);
+    // When D1 binding is unavailable (e.g. during build-time static page pre-rendering), return default branding
+    return { logo_url: DEFAULT_BRAND_LOGO, favicon_url: DEFAULT_BRAND_FAVICON };
   }
-
-  return { logo_url, favicon_url };
 }
 
 export async function upsertBrandingSettings(settings: {
   logo_url?: string | null;
   favicon_url?: string | null;
 }): Promise<BrandingSettings> {
-  try {
-    await d1Execute(
-      "CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY, content TEXT, updated_at TEXT)"
-    );
-  } catch {}
-
   if (settings.logo_url !== undefined) {
     await d1Execute(
       `INSERT INTO site_settings (key, content, updated_at)

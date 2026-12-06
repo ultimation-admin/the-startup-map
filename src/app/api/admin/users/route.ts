@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { d1Query, d1Execute } from "@/lib/d1";
 import { isAuthorizedAdmin } from "@/lib/adminAuth";
+import { rateLimitRequest } from "@/lib/requestRateLimit";
+import { readJsonBody } from "@/lib/requestBody";
+import { auth } from "@clerk/nextjs/server";
 
 export async function GET(req: NextRequest) {
   try {
     if (!(await isAuthorizedAdmin(req))) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
+    const { userId } = await auth();
+    const limited = await rateLimitRequest(req, "PUBLIC_READ_LIMITER", "admin-users", userId || undefined);
+    if (limited) return limited;
 
     const cursor = req.nextUrl.searchParams.get("cursor");
     const separator = cursor?.indexOf("|") ?? -1;
@@ -34,12 +40,20 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden: Admin access required" }, { status: 403 });
     }
 
-    const body = await req.json();
+    const { userId } = await auth();
+    const rateLimitResponse = await rateLimitRequest(req, "USER_WRITE_LIMITER", "admin-user-role", userId || undefined);
+    if (rateLimitResponse) return rateLimitResponse;
+
+    const parsedBody = await readJsonBody(req, 16 * 1024);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.body as Record<string, unknown>;
     const { id, role } = body;
-    if (!id || !role) {
+    if (typeof id !== "string" || !id || id.length > 128 ||
+        typeof role !== "string" || !["user", "moderator", "admin"].includes(role)) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
-    await d1Execute("UPDATE profiles SET role = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?", [role, id]);
+    const result = await d1Execute("UPDATE profiles SET role = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?", [role, id]);
+    if (!result.changes) return NextResponse.json({ error: "User not found" }, { status: 404 });
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("PATCH /api/admin/users error:", error);

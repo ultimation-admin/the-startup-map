@@ -366,7 +366,7 @@ export function SignUpIllustration({ className = "" }: { className?: string }) {
             strokeWidth="1"
           />
           <rect x="12" y="12" width="34" height="34" rx="10" fill="#000000" fillOpacity="0.2" />
-          <text x="23" y="34" fill="#000000" fontSize="16" fontWeight="700">🚀</text>
+          <path d="M22 35l4-14 11 11-15 3zm4-14l11-4-4 11" fill="none" stroke="#084eee" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
           <text x="54" y="27" fill="#ffffff" fontSize="12" fontWeight="700" fontFamily="sans-serif">
             Launch Profile
           </text>

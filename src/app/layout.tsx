@@ -1,12 +1,17 @@
 import { ClerkProvider } from "@clerk/nextjs";
+import { ui } from "@clerk/ui";
+import Script from "next/script";
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import "./design-system.css";
 
-import { fetchBrandingSettings } from "@/lib/db";
+import { getBrandingSettings } from "@/lib/brandingData";
 import { getPublicMediaUrl, getFaviconMimeType } from "@/lib/r2";
 import { PostHogProvider } from "@/components/PostHogProvider";
 import { SAFE_DOM_GUARD_SCRIPT } from "@/lib/safe-dom-guard";
 import { PrimaryAppShell } from "@/components/PrimaryAppShell";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/sonner";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -15,53 +20,50 @@ export const viewport: Viewport = {
 };
 
 export async function generateMetadata(): Promise<Metadata> {
-  const branding = await fetchBrandingSettings();
+  const branding = await getBrandingSettings();
   const rawFavicon = branding.favicon_url;
-  const resolvedFavicon = rawFavicon ? getPublicMediaUrl(rawFavicon) : null;
-  const faviconUrl = resolvedFavicon || "/favicon.ico";
-  const faviconType = getFaviconMimeType(faviconUrl);
+  const customFavicon = rawFavicon && rawFavicon !== "/icon.svg" ? getPublicMediaUrl(rawFavicon) : null;
 
   return {
     title: "The Startup Map | India's startup ecosystem",
     description: "Discover the people, companies, and investors building India's future.",
-    icons: {
-      icon: [
-        { url: faviconUrl, type: faviconType },
-      ],
-      shortcut: [{ url: faviconUrl, type: faviconType }],
-      apple: [{ url: faviconUrl }],
-    },
+    icons: customFavicon
+      ? {
+          icon: [{ url: customFavicon, type: getFaviconMimeType(customFavicon) }],
+          shortcut: [{ url: customFavicon, type: getFaviconMimeType(customFavicon) }],
+          apple: [{ url: customFavicon }],
+        }
+      : {
+          icon: [
+            { url: "/icon.svg", type: "image/svg+xml" },
+            { url: "/icon.png", type: "image/png", sizes: "256x256" },
+            { url: "/favicon-32x32.png", type: "image/png", sizes: "32x32" },
+            { url: "/favicon.ico", sizes: "any" },
+          ],
+          shortcut: [{ url: "/icon.svg", type: "image/svg+xml" }],
+          apple: [{ url: "/icon.png", sizes: "256x256" }],
+        },
   };
 }
 
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const branding = await fetchBrandingSettings();
-  const logoUrl = branding.logo_url ? getPublicMediaUrl(branding.logo_url) : null;
+  const branding = await getBrandingSettings();
+  const logoUrl = branding.logo_url || "/logo.svg";
   return (
     <html lang="en">
-      <head>
-        
-        <script dangerouslySetInnerHTML={{ __html: SAFE_DOM_GUARD_SCRIPT }} />
-        <link rel="preconnect" href="https://basemaps.cartocdn.com" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://basemaps.cartocdn.com" />
-        <link rel="preconnect" href="https://a.basemaps.cartocdn.com" crossOrigin="anonymous" />
-        <link rel="preconnect" href="https://b.basemaps.cartocdn.com" crossOrigin="anonymous" />
-        <link rel="preconnect" href="https://c.basemaps.cartocdn.com" crossOrigin="anonymous" />
-        <link rel="preconnect" href="https://d.basemaps.cartocdn.com" crossOrigin="anonymous" />
-        <link rel="dns-prefetch" href="https://a.basemaps.cartocdn.com" />
-        <link rel="dns-prefetch" href="https://b.basemaps.cartocdn.com" />
-        <link rel="dns-prefetch" href="https://c.basemaps.cartocdn.com" />
-        <link rel="dns-prefetch" href="https://d.basemaps.cartocdn.com" />
-        <link rel="preconnect" href="https://unpkg.com" crossOrigin="anonymous" />
-      </head>
       <body>
-
+        <Script
+          id="safe-dom-guard"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{ __html: SAFE_DOM_GUARD_SCRIPT }}
+        />
         <ClerkProvider
+          ui={ui}
           appearance={{
             variables: {
-              colorPrimary: "#f85900",
+              colorPrimary: "#084eee",
               colorBackground: "#ffffff",
               colorForeground: "#000000",
               colorMutedForeground: "#757575",
@@ -72,15 +74,18 @@ export default async function RootLayout({
             },
             elements: {
               formButtonPrimary:
-                "bg-[#f85900] hover:bg-[#e04f00] text-white font-semibold rounded-[10px] h-10 text-[13px] normal-case shadow-none transition-colors",
+                "bg-[#084eee] hover:bg-[#063fc6] text-white font-semibold rounded-[10px] h-10 text-[13px] normal-case shadow-none transition-colors",
               formFieldInput:
-                "rounded-[10px] border border-[#E3E3E3] bg-[#E3E3E3] focus:bg-white focus:border-[#f85900] focus:ring-2 focus:ring-black text-[13px] px-4 h-10 text-black font-medium transition-colors placeholder:text-[#808080]",
-              footerActionLink: "text-[#f85900] font-semibold hover:underline",
+                "rounded-[10px] border border-[#E3E3E3] bg-[#E3E3E3] focus:bg-white focus:border-[#084eee] focus:ring-2 focus:ring-black text-[13px] px-4 h-10 text-black font-medium transition-colors placeholder:text-[#808080]",
+              footerActionLink: "text-[#084eee] font-semibold hover:underline",
             },
           }}
         >
           <PostHogProvider>
-            <PrimaryAppShell logoUrl={logoUrl}>{children}</PrimaryAppShell>
+            <TooltipProvider>
+              <PrimaryAppShell logoUrl={logoUrl}>{children}</PrimaryAppShell>
+              <Toaster position="bottom-right" />
+            </TooltipProvider>
           </PostHogProvider>
         </ClerkProvider>
       </body>
